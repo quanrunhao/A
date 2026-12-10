@@ -2,13 +2,13 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>LYRIX – 앨범 가사 스튜디오</title>
+<title>HOGIC – 앨범 가사 스튜디오</title>
 <meta name="claude:search" content="음악 앨범을 만들 때 가사를 정리하는 앱. 스트리밍 서비스처럼 앨범 커버, 트랙리스트, 전체화면 가사 보기를 제공하고 곡마다 가사·메모·진행상태를 기록한다. 어두운 스포티파이/애플뮤직 스타일의 모바일 우선 가사 노트, 작사 노트 앱.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="theme-color" content="#121212">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="LYRIX">
+<meta name="apple-mobile-web-app-title" content="HOGIC">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="apple-touch-icon" id="touch-icon" href="">
 <style>
@@ -99,8 +99,8 @@ label.f{display:block;font-size:12px;color:#b3b3b3;margin:14px 0 6px;font-weight
 <div id="shell">
   <div id="top">
     <div class="logo" id="logo">
-      <svg width="28" height="28" viewBox="0 0 28 28"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1ed760"/><stop offset="1" stop-color="#1db6ff"/></linearGradient></defs><circle cx="14" cy="14" r="14" fill="url(#lg)"/><circle cx="14" cy="14" r="4.5" fill="#121212"/><circle cx="14" cy="14" r="9" fill="none" stroke="#12121255" stroke-width="1.5"/></svg>
-      <span>LYRIX</span>
+      <svg width="30" height="30" viewBox="0 0 30 30"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff4d6d"/><stop offset="1" stop-color="#7b2ff7"/></linearGradient></defs><rect width="30" height="30" rx="8" fill="url(#lg)"/><path d="M8.5 7v16M21.5 7v16M8.5 15h13" stroke="#fff" stroke-width="3.4" stroke-linecap="round" fill="none"/><circle cx="21.5" cy="7" r="2.2" fill="#1ed760"/></svg>
+      <span>HOGIC</span>
     </div>
     <button class="ver" id="ver"></button>
   </div>
@@ -112,8 +112,9 @@ label.f{display:block;font-size:12px;color:#b3b3b3;margin:14px 0 6px;font-weight
 <div id="modal" style="display:none"></div>
 
 <script>
-const VERSION='V001';
+const VERSION='V002';
 const CHANGELOG=[
+ {v:'V002',d:'2026-12-10',n:['이름을 HOGIC으로 변경','새 로고 · 홈 화면 아이콘']},
  {v:'V001',d:'2026-12-10',n:['첫 공개 버전','앨범 / 트랙 / 가사 관리','스트리밍 스타일 전체화면 가사 보기','곡별 진행상태 · BPM · 키 · 메모','가사 전체 검색','백업 코드로 저장 / 복원']}
 ];
 const PAL=[['#ff4d6d','#7b2ff7'],['#1ed760','#0b4f6c'],['#ffb347','#d7263d'],['#4cc2ff','#3a0ca3'],['#f72585','#ff9e00'],['#43e97b','#38f9d7'],['#a18cd1','#fbc2eb'],['#232526','#6b6b6b']];
@@ -298,11 +299,11 @@ function drawPlayer(){
 
 /* ---------- version badge ---------- */
 function drawVer(){const b=document.getElementById('ver');b.textContent=VERSION;b.className='ver'+(store.get(SEEN)!==VERSION?' new':'')}
-document.getElementById('ver').onclick=()=>{store.set(SEEN,VERSION);drawVer();modal([h('h2',{style:'margin:0 0 4px'},'LYRIX '+VERSION),h('p',{class:'muted small',style:'margin:0 0 14px'},'업데이트 내용'),...CHANGELOG.map(c=>h('div',null,h('b',null,c.v+'  '),h('span',{class:'muted small'},c.d),h('ul',{class:'cl'},c.n.map(x=>h('li',null,x))))),h('button',{class:'btn',style:'margin-top:18px',onclick:closeModal},'확인')])};
+document.getElementById('ver').onclick=()=>{store.set(SEEN,VERSION);drawVer();modal([h('h2',{style:'margin:0 0 4px'},'HOGIC '+VERSION),h('p',{class:'muted small',style:'margin:0 0 14px'},'업데이트 내용'),...CHANGELOG.map(c=>h('div',null,h('b',null,c.v+'  '),h('span',{class:'muted small'},c.d),h('ul',{class:'cl'},c.n.map(x=>h('li',null,x))))),h('button',{class:'btn',style:'margin-top:18px',onclick:closeModal},'확인')])};
 document.getElementById('logo').onclick=()=>go('home');
 
 /* ---------- home-screen icon (generated PNG) ---------- */
-try{const c=document.createElement('canvas');c.width=c.height=180;const x=c.getContext('2d');const g=x.createLinearGradient(0,0,180,180);g.addColorStop(0,'#1ed760');g.addColorStop(1,'#1db6ff');x.fillStyle='#121212';x.fillRect(0,0,180,180);x.fillStyle=g;x.beginPath();x.arc(90,90,66,0,7);x.fill();x.fillStyle='#121212';x.beginPath();x.arc(90,90,20,0,7);x.fill();x.strokeStyle='#12121266';x.lineWidth=5;x.beginPath();x.arc(90,90,44,0,7);x.stroke();document.getElementById('touch-icon').href=c.toDataURL('image/png')}catch(e){}
+try{const c=document.createElement('canvas');c.width=c.height=180;const x=c.getContext('2d');const g=x.createLinearGradient(0,0,180,180);g.addColorStop(0,'#ff4d6d');g.addColorStop(1,'#7b2ff7');x.fillStyle=g;x.fillRect(0,0,180,180);x.strokeStyle='#fff';x.lineWidth=20;x.lineCap='round';x.beginPath();x.moveTo(52,44);x.lineTo(52,136);x.moveTo(128,44);x.lineTo(128,136);x.moveTo(52,90);x.lineTo(128,90);x.stroke();x.fillStyle='#1ed760';x.beginPath();x.arc(128,44,13,0,7);x.fill();document.getElementById('touch-icon').href=c.toDataURL('image/png')}catch(e){}
 
 drawVer();render();
 </script>
