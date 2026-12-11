@@ -17,7 +17,7 @@ GH_REPO = "quanrunhao/A"
 GH_RAW = f"https://raw.githubusercontent.com/{GH_REPO}/main/looplab/"
 PAGES_URL = "https://quanrunhao.github.io/A/looplab/"
 EP_BRANCH, EP_PATH = "endpoint", "looplab/endpoint.json"
-WEB_FILES = ["index.html", "manifest.webmanifest", "sw.js", "icon-192.png", "icon-512.png", "apple-touch-icon.png"]
+WEB_FILES = ["index.html", "studio.js", "studio.css", "manifest.webmanifest", "sw.js", "icon-192.png", "icon-512.png", "apple-touch-icon.png"]
 
 BASE = Path(__file__).parent.resolve()
 OUT = BASE / "output"
@@ -265,14 +265,166 @@ NAME_RE = re.compile(r"^[0-9A-Za-z_\-]+$")
 @app.get("/api/history")
 def api_history():
     items = []
-    for f in sorted(OUT.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:80]:
+    for f in OUT.glob("*.json"):
+        if f.name.startswith("_"):
+            continue
         try:
             m = json.loads(f.read_text(encoding="utf-8"))
             if (OUT / f"{m['name']}.wav").exists():
                 items.append(m)
         except Exception:
             pass
-    return {"items": items}
+    items.sort(key=lambda m: m.get("created", 0), reverse=True)
+    kept = [m for m in items if m.get("kept")]
+    rest = [m for m in items if not m.get("kept")][:300]
+    return {"items": sorted(kept + rest, key=lambda m: m.get("created", 0), reverse=True)}
+
+
+# ---------------- 킵 / 믹서 모음집 / 프로젝트 / 업로드
+io_lock = threading.Lock()
+
+
+def read_json(path, default):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return default
+
+
+def write_json(path, data):
+    Path(path).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+class KeepBody(BaseModel):
+    kept: bool = True
+
+
+@app.post("/api/keep/{name}")
+def api_keep(name: str, b: KeepBody):
+    if not NAME_RE.match(name) or not (OUT / f"{name}.json").exists():
+        raise HTTPException(404, "없는 항목")
+    with io_lock:
+        m = read_json(OUT / f"{name}.json", {})
+        m["kept"] = bool(b.kept)
+        write_json(OUT / f"{name}.json", m)
+    return {"ok": True, "kept": m["kept"]}
+
+
+MIX_FILE = OUT / "_mixes.json"
+
+
+class MixBody(BaseModel):
+    name: str = ""
+    tracks: Optional[list] = None
+
+
+@app.get("/api/mixes")
+def api_mixes():
+    return {"items": sorted(read_json(MIX_FILE, []), key=lambda x: x.get("created", 0), reverse=True)}
+
+
+@app.post("/api/mixes")
+def api_mix_new(b: MixBody):
+    with io_lock:
+        arr = read_json(MIX_FILE, [])
+        mid = secrets.token_hex(5)
+        arr.append({"id": mid, "name": (b.name.strip() or f"믹스 {len(arr) + 1}")[:60],
+                    "tracks": (b.tracks or [])[:32], "created": time.time()})
+        write_json(MIX_FILE, arr)
+    return {"id": mid}
+
+
+@app.put("/api/mixes/{mid}")
+def api_mix_edit(mid: str, b: MixBody):
+    with io_lock:
+        arr = read_json(MIX_FILE, [])
+        for m in arr:
+            if m["id"] == mid:
+                if b.name.strip():
+                    m["name"] = b.name.strip()[:60]
+                if b.tracks is not None:
+                    m["tracks"] = b.tracks[:32]
+                write_json(MIX_FILE, arr)
+                return {"ok": True}
+    raise HTTPException(404, "없는 믹스")
+
+
+@app.delete("/api/mixes/{mid}")
+def api_mix_del(mid: str):
+    with io_lock:
+        arr = [m for m in read_json(MIX_FILE, []) if m["id"] != mid]
+        write_json(MIX_FILE, arr)
+    return {"ok": True}
+
+
+PROJ_DIR = OUT / "_projects"
+PROJ_DIR.mkdir(exist_ok=True)
+
+
+class ProjBody(BaseModel):
+    name: str = ""
+    data: dict = {}
+
+
+@app.get("/api/projects")
+def api_projects():
+    items = []
+    for f in PROJ_DIR.glob("*.json"):
+        d = read_json(f, None)
+        if d:
+            items.append({"id": d["id"], "name": d.get("name", ""), "updated": d.get("updated", 0)})
+    return {"items": sorted(items, key=lambda x: x["updated"], reverse=True)}
+
+
+@app.post("/api/projects")
+def api_proj_new(b: ProjBody):
+    pid = secrets.token_hex(5)
+    write_json(PROJ_DIR / f"{pid}.json", {"id": pid, "name": b.name.strip()[:60] or "새 프로젝트", "data": b.data, "updated": time.time()})
+    return {"id": pid}
+
+
+@app.get("/api/projects/{pid}")
+def api_proj_get(pid: str):
+    if not NAME_RE.match(pid) or not (PROJ_DIR / f"{pid}.json").exists():
+        raise HTTPException(404, "없는 프로젝트")
+    return read_json(PROJ_DIR / f"{pid}.json", {})
+
+
+@app.put("/api/projects/{pid}")
+def api_proj_put(pid: str, b: ProjBody):
+    if not NAME_RE.match(pid) or not (PROJ_DIR / f"{pid}.json").exists():
+        raise HTTPException(404, "없는 프로젝트")
+    write_json(PROJ_DIR / f"{pid}.json", {"id": pid, "name": b.name.strip()[:60] or "새 프로젝트", "data": b.data, "updated": time.time()})
+    return {"ok": True}
+
+
+@app.delete("/api/projects/{pid}")
+def api_proj_del(pid: str):
+    if NAME_RE.match(pid):
+        (PROJ_DIR / f"{pid}.json").unlink(missing_ok=True)
+    return {"ok": True}
+
+
+@app.post("/api/upload")
+async def api_upload(request: Request, label: str = "", part: str = "", bpm: Optional[int] = None):
+    """브라우저가 만든 wav(녹음, 믹스다운, 가져온 파일)를 라이브러리에 저장."""
+    data = await request.body()
+    if len(data) > 80 * 1024 * 1024:
+        raise HTTPException(413, "파일이 너무 큽니다(80MB 제한)")
+    if data[:4] != b"RIFF":
+        raise HTTPException(400, "wav 형식이 아닙니다")
+    import soundfile as sf
+    try:
+        seconds = round(float(sf.info(io.BytesIO(data)).duration), 2)
+    except Exception:
+        raise HTTPException(400, "wav를 읽을 수 없습니다")
+    name = f"{time.strftime('%Y%m%d_%H%M%S')}_up{secrets.token_hex(2)}"
+    (OUT / f"{name}.wav").write_bytes(data)
+    meta = {"name": name, "prompt": (label.strip() or "가져온 소리")[:120], "full": "", "part": part.strip()[:20] or "Import",
+            "bpm": bpm if bpm and 40 <= bpm <= 240 else None, "key": "", "seconds": seconds, "steps": 0, "seed": 0,
+            "created": time.time(), "negative": "", "guidance": 0, "imported": True}
+    write_json(OUT / f"{name}.json", meta)
+    return meta
 
 
 @app.delete("/api/history/{name}")

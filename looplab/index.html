@@ -63,6 +63,16 @@ audio{width:100%;height:38px}
 #login{display:none;text-align:center;padding:30px 4px}
 #login input{text-align:center;letter-spacing:2px;margin:12px 0}
 .err{color:var(--bad);font-size:13px;min-height:18px}
+.studiobtn{width:100%;display:flex;align-items:center;justify-content:center;gap:10px;margin:0 0 12px;padding:13px 14px;border-radius:14px;border:1px solid #7c5cff77;background:linear-gradient(90deg,#7c5cff33,#20e3b222);color:var(--txt);font-size:16px;font-weight:800;cursor:pointer;font-family:inherit}
+.studiobtn small{font-weight:500;color:var(--mut);font-size:12px}
+.tabs{display:flex;gap:6px;margin:0 0 6px;overflow-x:auto}
+.tabs button{flex:none;border:1px solid var(--line);background:var(--card2);color:var(--mut);border-radius:99px;padding:8px 14px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit}
+.tabs button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.tabs i{font-style:normal;opacity:.8;margin-left:3px}
+.btn.kept{border-color:#ffd166;color:#ffd166}
+.mixitem{border:1px solid var(--line);background:var(--card2);border-radius:13px;padding:11px;margin-top:10px}
+.mixitem .t{font-size:15px;font-weight:700;margin-bottom:4px}
+.mixitem .m{font-size:12px;color:var(--mut);line-height:1.5;margin-bottom:6px;word-break:break-word}
 h3.hd{display:flex;align-items:center;justify-content:space-between}
 h3.hd .dot{margin-left:0;text-transform:none;letter-spacing:0}
 .seg{margin-left:auto;display:flex;background:var(--card);border:1px solid var(--line);border-radius:11px;padding:3px;flex:none}
@@ -95,6 +105,7 @@ body.pc .pconly{display:block;color:var(--mut);font-size:12px;margin-top:10px;te
 </header>
 
 <button id="upd"></button>
+<button class="studiobtn" id="openStudio">🎛 스튜디오 모드 <small>루프를 DAW처럼 배치해서 곡 만들기</small></button>
 
 <div id="offline" class="card" style="display:none">
   <h3>서버 연결</h3>
@@ -144,8 +155,14 @@ body.pc .pconly{display:block;color:var(--mut);font-size:12px;margin-top:10px;te
 
   <div id="right">
   <div class="card">
-    <h3>결과 · 히스토리</h3>
+    <div class="tabs" id="tabs">
+      <button data-t="list" class="on">최근</button>
+      <button data-t="keptList">★ 킵<i id="keptN"></i></button>
+      <button data-t="mixList">믹서 모음집<i id="mixN"></i></button>
+    </div>
     <div id="list"><div class="empty">아직 없습니다.</div></div>
+    <div id="keptList" style="display:none"></div>
+    <div id="mixList" style="display:none"></div>
   </div>
   </div>
 </div></div>
@@ -154,12 +171,13 @@ body.pc .pconly{display:block;color:var(--mut);font-size:12px;margin-top:10px;te
   <div id="tracks"></div>
   <div class="mrow">
     <button class="go" id="mixplay">▶ 같이 재생</button>
+    <button class="btn" id="mixsave">💾 모음집에 저장</button>
     <button class="btn" id="mixclear">비우기</button>
   </div>
 </div></div>
 
 <script>
-const VERSION='V004';
+const VERSION='V005';
 let KEY=localStorage.getItem('ll_key')||'';
 const qs=new URLSearchParams(location.search);
 let API='';
@@ -252,44 +270,116 @@ async function watch(id){
 }
 
 /* ---------- 히스토리 ---------- */
-let items=[];
-async function loadHistory(){
-  try{items=(await api('/api/history')).items;}catch(e){return;}
-  const L=$('#list');
-  if(!items.length){L.innerHTML='<div class="empty">아직 없습니다.</div>';return;}
-  L.innerHTML=items.map(m=>`<div class="item" data-n="${m.name}">
+let items=[],mixes=[];
+function itemHTML(m){
+  return `<div class="item" data-n="${m.name}">
     <div class="t">${m.part?`<span class="tag">${esc(m.part)}</span>`:''}${esc(m.prompt)}</div>
-    <div class="m">${m.bpm?m.bpm+' BPM · ':''}${esc(m.key||'')}${m.key?' · ':''}${m.seconds}초 · seed ${m.seed}</div>
+    <div class="m">${m.bpm?m.bpm+' BPM · ':''}${esc(m.key||'')}${m.key?' · ':''}${m.seconds}초${m.imported?'':' · seed '+m.seed}</div>
     <audio controls preload="none" src="${url(m.name)}"></audio>
     <div class="row">
+      <button class="btn ${m.kept?'kept':''}" data-a="keep">${m.kept?'★ 킵됨':'☆ 킵'}</button>
       <button class="btn pri" data-a="mix">+ 믹서</button>
+      <button class="btn pri" data-a="studio">→ 스튜디오</button>
       <button class="btn" data-a="loop">루프 끔</button>
       <button class="btn" data-a="save">저장</button>
       <button class="btn" data-a="reuse">프롬프트 재사용</button>
       <button class="btn del" data-a="del">삭제</button>
-    </div></div>`).join('');
+    </div></div>`;
 }
-$('#list').addEventListener('click',async e=>{
+async function loadHistory(){
+  try{items=(await api('/api/history')).items;}catch(e){return;}
+  const kept=items.filter(m=>m.kept);
+  $('#list').innerHTML=items.length?items.map(itemHTML).join(''):'<div class="empty">아직 없습니다.</div>';
+  $('#keptList').innerHTML=kept.length?kept.map(itemHTML).join(''):'<div class="empty">☆ 킵 버튼을 누르면 여기에 따로 저장됩니다.</div>';
+  $('#keptN').textContent=kept.length?' '+kept.length:'';
+  loadMixes();
+}
+async function loadMixes(){
+  try{mixes=(await api('/api/mixes')).items;}catch(e){return;}
+  $('#mixN').textContent=mixes.length?' '+mixes.length:'';
+  $('#mixList').innerHTML=mixes.length?mixes.map(x=>`<div class="mixitem" data-id="${x.id}">
+    <div class="t">🎚 ${esc(x.name)}</div>
+    <div class="m">${x.tracks.length}트랙 · ${x.tracks.map(t=>esc(t.label||t.name)).join(' / ')}</div>
+    <div class="row">
+      <button class="btn pri" data-x="load">불러오기</button>
+      <button class="btn pri" data-x="studio">→ 스튜디오</button>
+      <button class="btn" data-x="rename">이름 바꾸기</button>
+      <button class="btn del" data-x="del">삭제</button>
+    </div></div>`).join(''):'<div class="empty">아래 믹서의 [💾 모음집에 저장]을 누르면 여기에 쌓입니다.</div>';
+}
+$('#tabs').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-t]');if(!b)return;
+  [...$('#tabs').children].forEach(c=>c.classList.toggle('on',c===b));
+  ['list','keptList','mixList'].forEach(id=>$('#'+id).style.display=id===b.dataset.t?'block':'none');
+});
+$('#right').addEventListener('click',async e=>{
+  const x=e.target.closest('button[data-x]');
+  if(x){
+    const mi=x.closest('.mixitem'),mx=mixes.find(v=>v.id===mi.dataset.id);
+    if(x.dataset.x==='load')await loadMix(mx);
+    if(x.dataset.x==='studio'){await openStudio({mix:mx});}
+    if(x.dataset.x==='rename'){const nn=prompt('믹서 이름',mx.name);if(nn&&nn.trim()){await api('/api/mixes/'+mx.id,{method:'PUT',body:JSON.stringify({name:nn.trim()})});loadMixes();}}
+    if(x.dataset.x==='del'&&confirm('이 믹서를 모음집에서 삭제할까요?')){await api('/api/mixes/'+mx.id,{method:'DELETE'});loadMixes();}
+    return;
+  }
   const b=e.target.closest('button[data-a]');if(!b)return;
-  const el=b.closest('.item'),n=el.dataset.n,m=items.find(x=>x.name===n),a=b.dataset.a;
-  if(a==='del'){if(confirm('삭제할까요?')){await api('/api/history/'+n,{method:'DELETE'});loadHistory();}}
+  const el=b.closest('.item'),n=el.dataset.n,m=items.find(v=>v.name===n),a=b.dataset.a;
+  if(a==='del'){if(confirm(m.kept?'★ 킵된 항목이에요. 정말 삭제할까요?':'삭제할까요?')){await api('/api/history/'+n,{method:'DELETE'});loadHistory();}}
+  if(a==='keep'){await api('/api/keep/'+n,{method:'POST',body:JSON.stringify({kept:!m.kept})});loadHistory();}
   if(a==='loop'){const au=el.querySelector('audio');au.loop=!au.loop;b.textContent=au.loop?'루프 켬':'루프 끔';}
   if(a==='reuse'){$('#prompt').value=m.prompt;if(m.negative!==undefined)$('#neg').value=m.negative;if(m.guidance){$('#guid').value=m.guidance;$('#gv').textContent=m.guidance;}if(m.bpm)$('#bpm').value=m.bpm;$('#key').value=m.key||'';part=m.part||'';sum();window.scrollTo({top:0,behavior:'smooth'});}
   if(a==='mix')addTrack(m);
+  if(a==='studio')openStudio({meta:m});
   if(a==='save'){const bl=await (await fetch(url(n))).blob();const u=URL.createObjectURL(bl);const l=document.createElement('a');l.href=u;l.download=n+'.wav';document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);}
 });
 
+/* ---------- 스튜디오 모드 (필요할 때만 불러옴) ---------- */
+let _studioP=null;
+function loadStudio(){
+  if(_studioP)return _studioP;
+  _studioP=new Promise((res,rej)=>{
+    const l=document.createElement('link');l.rel='stylesheet';l.href='studio.css?v='+VERSION;document.head.appendChild(l);
+    const sc=document.createElement('script');sc.src='studio.js?v='+VERSION;sc.onload=res;
+    sc.onerror=()=>{_studioP=null;rej(new Error('스튜디오 파일을 불러오지 못했어요'));};document.body.appendChild(sc);});
+  return _studioP;
+}
+async function openStudio(arg){
+  try{await loadStudio();}catch(e){alert(e.message);return;}
+  stopAll();renderMix();Studio.open(arg||{});
+}
+$('#openStudio').onclick=()=>openStudio();
+window.LL={api:(...a)=>api(...a),url:n=>url(n),items:()=>items,reload:()=>loadHistory(),esc,
+  base:()=>API,key:()=>KEY,version:VERSION,close:()=>{loadHistory();}};
+
 /* ---------- 믹서 (여러 루프 동시 재생) ---------- */
 let ctx=null,trk=[],playing=false;
-async function addTrack(m){
+async function addTrack(m,o={}){
   if(!ctx)ctx=new (window.AudioContext||window.webkitAudioContext)();
   if(ctx.state==='suspended')ctx.resume();
-  if(trk.find(t=>t.name===m.name))return;
-  const buf=await ctx.decodeAudioData(await (await fetch(url(m.name))).arrayBuffer());
-  const g=ctx.createGain();g.gain.value=0.8;g.connect(ctx.destination);
-  trk.push({name:m.name,label:(m.part||'loop')+' · '+m.prompt,buf,gain:g,src:null,muted:false,vol:0.8});
+  if(trk.find(t=>t.name===m.name))return true;
+  let buf;
+  try{buf=await ctx.decodeAudioData(await (await fetch(url(m.name))).arrayBuffer());}catch(e){return false;}
+  const vol=o.vol===undefined?0.8:o.vol,muted=!!o.muted;
+  const g=ctx.createGain();g.gain.value=muted?0:vol;g.connect(ctx.destination);
+  trk.push({name:m.name,label:o.label||((m.part||'loop')+' · '+m.prompt),buf,gain:g,src:null,muted,vol});
   renderMix();if(playing)startAll();
+  return true;
 }
+async function loadMix(mx){
+  stopAll();trk=[];renderMix();let miss=0;
+  for(const t of mx.tracks){
+    const meta=items.find(v=>v.name===t.name)||{name:t.name,part:'',prompt:t.label||t.name};
+    if(!(await addTrack(meta,{vol:t.vol,muted:t.muted,label:t.label})))miss++;
+  }
+  if(miss)alert(miss+'개 트랙은 파일이 삭제되어 불러오지 못했어요.');
+}
+$('#mixsave').onclick=async()=>{
+  if(!trk.length)return;
+  const nm=prompt('믹서 모음집에 저장할 이름',('믹스 '+(mixes.length+1)));if(nm===null)return;
+  await api('/api/mixes',{method:'POST',body:JSON.stringify({name:nm.trim(),tracks:trk.map(t=>({name:t.name,label:t.label,vol:t.vol,muted:t.muted}))})});
+  await loadMixes();
+  const b=[...$('#tabs').children].find(c=>c.dataset.t==='mixList');if(b)b.click();
+};
 function renderMix(){
   $('#mixbar').style.display=trk.length?'block':'none';
   $('#tracks').innerHTML=trk.map((t,i)=>`<div class="trk"><span class="n">${esc(t.label)}</span>
