@@ -129,6 +129,12 @@ body.pc .pconly{display:block;color:var(--mut);font-size:12px;margin-top:10px;te
       <div id="secwrap" style="display:none"><label>초</label><input id="sec" type="number" inputmode="decimal" value="8" min="1" max="47"></div>
       <div><label>품질</label><select id="steps"><option value="50">빠름</option><option value="100" selected>보통</option><option value="200">높음(느림)</option></select></div>
     </div>
+    <details id="adv" style="margin-top:12px"><summary style="color:var(--mut);font-size:13px;cursor:pointer">고급 설정 (소리 품질 조절)</summary>
+      <div style="margin-top:10px"><label style="font-size:12px;color:var(--mut);display:block;margin:0 0 4px">제외할 소리 (영어, 쉼표로 구분)</label>
+        <input id="neg" value="low quality, noise, distortion"></div>
+      <div style="margin-top:12px"><label style="font-size:12px;color:var(--mut);display:block;margin:0 0 4px">프롬프트 충실도 <b id="gv" style="color:var(--txt)">7</b> <span style="opacity:.7">(높을수록 프롬프트에 충실, 낮을수록 자연스러움)</span></label>
+        <input id="guid" type="range" min="2" max="12" step="0.5" value="7" style="padding:0;border:0;background:none;accent-color:#7c5cff"></div>
+    </details>
     <div class="sum" id="sum"></div>
     <button class="go" id="go">만들기</button>
     <div class="job" id="job"><div class="spin"></div><div id="jobx"></div></div>
@@ -153,7 +159,7 @@ body.pc .pconly{display:block;color:var(--mut);font-size:12px;margin-top:10px;te
 </div></div>
 
 <script>
-const VERSION='V003';
+const VERSION='V004';
 let KEY=localStorage.getItem('ll_key')||'';
 const qs=new URLSearchParams(location.search);
 let API='';
@@ -220,6 +226,7 @@ function sum(){
   $('#sum').innerHTML='길이 <b>'+s+'초</b> · <b>'+($('#bpm').value||120)+' BPM</b>'+(over?' <span style="color:var(--bad)">(최대 47초로 제한)</span>':'');
 }
 ['bpm','bars','sec'].forEach(i=>$('#'+i).addEventListener('input',sum));sum();
+$('#guid').addEventListener('input',()=>{$('#gv').textContent=$('#guid').value;});
 
 /* ---------- 생성 ---------- */
 let busyJob=null;
@@ -228,7 +235,7 @@ $('#go').onclick=async()=>{
   $('#go').disabled=true;
   try{
     const r=await api('/api/generate',{method:'POST',body:JSON.stringify({prompt,bpm:+$('#bpm').value||null,key:$('#key').value,
-      seconds:secs(),count:+$('#count').value,steps:+$('#steps').value,part})});
+      seconds:secs(),count:+$('#count').value,steps:+$('#steps').value,part,negative:$('#neg').value,guidance:+$('#guid').value})});
     watch(r.id);
   }catch(e){alert(e.message);$('#go').disabled=false;}
 };
@@ -267,7 +274,7 @@ $('#list').addEventListener('click',async e=>{
   const el=b.closest('.item'),n=el.dataset.n,m=items.find(x=>x.name===n),a=b.dataset.a;
   if(a==='del'){if(confirm('삭제할까요?')){await api('/api/history/'+n,{method:'DELETE'});loadHistory();}}
   if(a==='loop'){const au=el.querySelector('audio');au.loop=!au.loop;b.textContent=au.loop?'루프 켬':'루프 끔';}
-  if(a==='reuse'){$('#prompt').value=m.prompt;if(m.bpm)$('#bpm').value=m.bpm;$('#key').value=m.key||'';part=m.part||'';sum();window.scrollTo({top:0,behavior:'smooth'});}
+  if(a==='reuse'){$('#prompt').value=m.prompt;if(m.negative!==undefined)$('#neg').value=m.negative;if(m.guidance){$('#guid').value=m.guidance;$('#gv').textContent=m.guidance;}if(m.bpm)$('#bpm').value=m.bpm;$('#key').value=m.key||'';part=m.part||'';sum();window.scrollTo({top:0,behavior:'smooth'});}
   if(a==='mix')addTrack(m);
   if(a==='save'){const bl=await (await fetch(url(n))).blob();const u=URL.createObjectURL(bl);const l=document.createElement('a');l.href=u;l.download=n+'.wav';document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);}
 });

@@ -103,7 +103,8 @@ def generate(p):
         import torch
         audios = pipe(
             full,
-            negative_prompt="low quality, noise, distortion",
+            negative_prompt=p.get("negative") or None,
+            guidance_scale=p.get("guidance", 7.0),
             num_inference_steps=p["steps"],
             audio_end_in_s=p["seconds"],
             num_waveforms_per_prompt=p["count"],
@@ -122,6 +123,7 @@ def generate(p):
             "name": name, "prompt": p["prompt"], "full": full, "part": p.get("part", ""),
             "bpm": p.get("bpm"), "key": p.get("key", ""), "seconds": p["seconds"],
             "steps": p["steps"], "seed": seed, "created": time.time(),
+            "negative": p.get("negative", ""), "guidance": p.get("guidance", 7.0),
         }
         (OUT / f"{name}.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
         names.append(name)
@@ -216,6 +218,8 @@ class Gen(BaseModel):
     count: int = 1
     steps: int = 100
     part: str = ""
+    negative: str = "low quality, noise, distortion"
+    guidance: float = 7.0
 
 
 @app.post("/api/generate")
@@ -231,6 +235,8 @@ def api_generate(g: Gen):
         "count": min(max(g.count, 1), 4),
         "steps": min(max(g.steps, 20), 200),
         "part": g.part.strip()[:20],
+        "negative": g.negative.strip()[:200],
+        "guidance": round(min(max(g.guidance, 1.0), 15.0), 1),
     }
     jid = secrets.token_hex(6)
     jobs[jid] = {"id": jid, "status": "queued", "params": params, "created": time.time()}
