@@ -75,6 +75,10 @@ def mock_audio(sec, bpm, seed, sr=44100):
     rng = np.random.default_rng(seed)
     n = int(sec * sr)
     y = np.zeros(n)
+    if not bpm:
+        y = rng.normal(0, 0.2, n) * np.exp(-np.arange(n) / sr * 0.8)
+        y = np.convolve(y, np.ones(20) / 20, "same")
+        return [np.stack([y, y], 1).astype("float32")], sr
     beat = 60 / (bpm or 120)
     t0 = 0.0
     while t0 < sec:
@@ -87,11 +91,43 @@ def mock_audio(sec, bpm, seed, sr=44100):
     return [np.stack([y, y], 1).astype("float32")], sr
 
 
+def postprocess(a, sr, post):
+    import numpy as np
+    if post.get("trim"):
+        env = np.abs(a).max(axis=1)
+        idx = np.where(env > max(env.max() * 0.02, 1e-4))[0]
+        if len(idx):
+            pad = int(0.01 * sr)
+            a = a[max(idx[0] - pad, 0): idx[-1] + pad]
+    n = len(a)
+    if post.get("loop") and n > sr:
+        x = min(int(0.5 * sr), n // 3)
+        head, tail = a[:x], a[-x:]
+        w = np.linspace(0, 1, x)[:, None]
+        mid = a[x:-x] if n - 2 * x > 0 else a[:0]
+        # tail fades into head: result = body + crossfaded seam moved to the start
+        seam = tail * (1 - w) + head * w
+        a = np.concatenate([seam, a[x:n - x]]) if len(mid) else seam
+    elif post.get("fade") and n > 200:
+        fi, fo = min(int(0.005 * sr), n // 4), min(int(0.03 * sr), n // 4)
+        a = a.copy()
+        a[:fi] *= np.linspace(0, 1, fi)[:, None]
+        a[-fo:] *= np.linspace(1, 0, fo)[:, None]
+    if post.get("norm"):
+        pk = float(np.abs(a).max())
+        if pk > 1e-4:
+            a = a * (0.89 / pk)
+    return a.astype("float32")
+
+
 def generate(p):
     import numpy as np
     import soundfile as sf
     seed = random.randint(0, 2**31 - 1)
     full = p["prompt"]
+    post = p.get("post") or {}
+    if p.get("kind") == "sample" and post.get("nomusic") and "no music" not in full.lower():
+        full += ", no music"
     if p.get("bpm"):
         full += f", {p['bpm']} BPM"
     if p.get("key"):
@@ -117,11 +153,14 @@ def generate(p):
     names = []
     for i, a in enumerate(arrs):
         a = np.clip(a, -1.0, 1.0)
+        if p.get("kind") == "sample" and post:
+            a = postprocess(a, sr, post)
         name = f"{stamp}_{seed}_{i}"
         sf.write(str(OUT / f"{name}.wav"), a, sr, subtype="PCM_16")
         meta = {
             "name": name, "prompt": p["prompt"], "full": full, "part": p.get("part", ""),
-            "bpm": p.get("bpm"), "key": p.get("key", ""), "seconds": p["seconds"],
+            "bpm": p.get("bpm"), "key": p.get("key", ""), "seconds": round(len(a) / sr, 2) if p.get("kind") == "sample" else p["seconds"],
+            "kind": p.get("kind", "loop"),
             "steps": p["steps"], "seed": seed, "created": time.time(),
             "negative": p.get("negative", ""), "guidance": p.get("guidance", 7.0),
         }
@@ -220,6 +259,8 @@ class Gen(BaseModel):
     part: str = ""
     negative: str = "low quality, noise, distortion"
     guidance: float = 7.0
+    kind: str = "loop"
+    post: dict = {}
 
 
 @app.post("/api/generate")
@@ -236,6 +277,8 @@ def api_generate(g: Gen):
         "steps": min(max(g.steps, 20), 200),
         "part": g.part.strip()[:20],
         "negative": g.negative.strip()[:200],
+        "kind": "sample" if g.kind == "sample" else "loop",
+        "post": {k: bool(v) for k, v in (g.post or {}).items() if k in ("trim", "fade", "loop", "norm", "nomusic")},
         "guidance": round(min(max(g.guidance, 1.0), 15.0), 1),
     }
     jid = secrets.token_hex(6)

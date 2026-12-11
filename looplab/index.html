@@ -127,9 +127,22 @@ body.pc .pconly{display:block;color:var(--mut);font-size:12px;margin-top:10px;te
   <div id="left">
   <div class="card">
     <h3 class="hd"><span>무엇을 만들까요?</span><span class="dot" id="dot"><i></i><span id="dotx">연결 중</span></span></h3>
+    <div class="seg" id="kindseg" style="margin:0 0 10px;width:100%"><button data-k="loop" class="on" style="flex:1">🔁 루프/음악</button><button data-k="sample" style="flex:1">🌿 샘플/사운드</button></div>
     <div class="chips" id="chips"></div>
     <textarea id="prompt" placeholder="영어로 입력 (예: tight house drum loop, punchy kick, crisp hi-hats)"></textarea>
-    <div class="grid">
+    <div class="grid" id="sgrid" style="display:none">
+      <div><label>길이(초)</label><input id="ssec" type="number" inputmode="decimal" value="4" min="1" max="47" step="0.5"></div>
+      <div><label>개수</label><select id="scount"><option>1</option><option>2</option><option selected>3</option><option>4</option></select></div>
+      <div><label>품질</label><select id="ssteps"><option value="50">빠름</option><option value="100" selected>보통</option><option value="200">높음(느림)</option></select></div>
+    </div>
+    <div id="spost" style="display:none;margin-top:12px;font-size:13px;color:var(--mut)">
+      <label style="display:block;margin:4px 0"><input type="checkbox" id="ptrim" checked style="width:auto"> 앞뒤 무음 자르기</label>
+      <label style="display:block;margin:4px 0"><input type="checkbox" id="pfade" checked style="width:auto"> 끝 부드럽게 페이드 (클릭 노이즈 방지)</label>
+      <label style="display:block;margin:4px 0"><input type="checkbox" id="ploop" style="width:auto"> 반복 재생용 이음매 맞추기 (앰비언스)</label>
+      <label style="display:block;margin:4px 0"><input type="checkbox" id="pnorm" checked style="width:auto"> 볼륨 정리</label>
+      <label style="display:block;margin:4px 0"><input type="checkbox" id="pnomusic" checked style="width:auto"> 음악·멜로디 섞이지 않게 (no music 자동)</label>
+    </div>
+    <div class="grid" id="lgrid">
       <div><label>BPM</label><input id="bpm" type="number" inputmode="numeric" value="120" min="40" max="240"></div>
       <div><label>키(선택)</label>
         <select id="key"><option value="">없음</option></select></div>
@@ -177,7 +190,7 @@ body.pc .pconly{display:block;color:var(--mut);font-size:12px;margin-top:10px;te
 </div></div>
 
 <script>
-const VERSION='V005';
+const VERSION='V006';
 let KEY=localStorage.getItem('ll_key')||'';
 const qs=new URLSearchParams(location.search);
 let API='';
@@ -227,23 +240,51 @@ const PRESETS=[
  ['Pad','lush ambient pad, evolving, no drums'],
  ['Perc','percussion loop, shakers and congas, no kick'],
  ['FX','riser sweep transition effect']];
+const SPRESETS=[
+ ['Nature','rain on leaves, close microphone, field recording'],
+ ['Wind','wind through pine trees, distant birds, ambient'],
+ ['Water','small stream flowing over rocks, field recording'],
+ ['Foley','footsteps on gravel, slow, single person, dry'],
+ ['One-shot','glass bottle clink, one shot, clean studio recording'],
+ ['Texture','dark evolving drone texture, granular, atmospheric'],
+ ['City','distant city traffic, night ambience, field recording'],
+ ['Impact','deep cinematic impact hit, short, reverb tail']];
+let kind='loop';
 let part='';
-PRESETS.forEach(([n,t])=>{const b=document.createElement('button');b.className='chip';b.textContent=n;
-  b.onclick=()=>{part=n;$('#prompt').value=t;[...$('#chips').children].forEach(c=>c.classList.toggle('on',c===b));};
-  $('#chips').appendChild(b);});
+function drawChips(){
+  $('#chips').innerHTML='';
+  (kind==='sample'?SPRESETS:PRESETS).forEach(([n,t])=>{const b=document.createElement('button');b.className='chip';b.textContent=n;
+    b.onclick=()=>{part=n;$('#prompt').value=t;[...$('#chips').children].forEach(c=>c.classList.toggle('on',c===b));};
+    $('#chips').appendChild(b);});
+}
+function setKind(k){
+  kind=k;part='';
+  [...$('#kindseg').children].forEach(b=>b.classList.toggle('on',b.dataset.k===k));
+  const S=k==='sample';
+  $('#sgrid').style.display=S?'':'none';$('#spost').style.display=S?'block':'none';
+  $('#lgrid').style.display=S?'none':'';
+  $('#prompt').placeholder=S?'영어로 입력 (예: rain on a tin roof, close microphone, field recording)':'영어로 입력 (예: tight house drum loop, punchy kick, crisp hi-hats)';
+  if(S&&$('#neg').value==='low quality, noise, distortion')$('#neg').value='low quality, distortion, music, drums, melody, vocals';
+  if(!S&&$('#neg').value==='low quality, distortion, music, drums, melody, vocals')$('#neg').value='low quality, noise, distortion';
+  drawChips();sum();
+}
+$('#kindseg').querySelectorAll('button').forEach(b=>b.onclick=()=>setKind(b.dataset.k));
+drawChips();
 ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'].forEach(k=>['major','minor'].forEach(m=>{
   const o=document.createElement('option');o.value=k+' '+m;o.textContent=k+' '+m;$('#key').appendChild(o);}));
 function secs(){
+  if(kind==='sample')return Math.min(47,Math.max(1,+$('#ssec').value||4));
   const bpm=+$('#bpm').value||120,b=$('#bars').value;
   let s=b==='sec'?(+$('#sec').value||8):(+b)*4*60/bpm;
   return Math.min(47,Math.max(1,Math.round(s*100)/100));
 }
 function sum(){
+  if(kind==='sample'){$('#sum').innerHTML='길이 <b>'+secs()+'초</b> · BPM/장르 없음';return;}
   const b=$('#bars').value;$('#secwrap').style.display=b==='sec'?'block':'none';
   const s=secs();const over=b!=='sec'&&(+b)*4*60/(+$('#bpm').value||120)>47;
   $('#sum').innerHTML='길이 <b>'+s+'초</b> · <b>'+($('#bpm').value||120)+' BPM</b>'+(over?' <span style="color:var(--bad)">(최대 47초로 제한)</span>':'');
 }
-['bpm','bars','sec'].forEach(i=>$('#'+i).addEventListener('input',sum));sum();
+['bpm','bars','sec','ssec'].forEach(i=>$('#'+i).addEventListener('input',sum));sum();
 $('#guid').addEventListener('input',()=>{$('#gv').textContent=$('#guid').value;});
 
 /* ---------- 생성 ---------- */
@@ -252,7 +293,11 @@ $('#go').onclick=async()=>{
   const prompt=$('#prompt').value.trim();if(!prompt){$('#prompt').focus();return;}
   $('#go').disabled=true;
   try{
-    const r=await api('/api/generate',{method:'POST',body:JSON.stringify({prompt,bpm:+$('#bpm').value||null,key:$('#key').value,
+    const r=await api('/api/generate',{method:'POST',body:JSON.stringify(kind==='sample'?
+      {prompt,bpm:null,key:'',seconds:secs(),count:+$('#scount').value,steps:+$('#ssteps').value,part:part||'Sample',kind:'sample',
+       negative:$('#neg').value,guidance:+$('#guid').value,
+       post:{trim:$('#ptrim').checked,fade:$('#pfade').checked,loop:$('#ploop').checked,norm:$('#pnorm').checked,nomusic:$('#pnomusic').checked}}:
+      {prompt,bpm:+$('#bpm').value||null,key:$('#key').value,
       seconds:secs(),count:+$('#count').value,steps:+$('#steps').value,part,negative:$('#neg').value,guidance:+$('#guid').value})});
     watch(r.id);
   }catch(e){alert(e.message);$('#go').disabled=false;}
@@ -327,7 +372,7 @@ $('#right').addEventListener('click',async e=>{
   if(a==='del'){if(confirm(m.kept?'★ 킵된 항목이에요. 정말 삭제할까요?':'삭제할까요?')){await api('/api/history/'+n,{method:'DELETE'});loadHistory();}}
   if(a==='keep'){await api('/api/keep/'+n,{method:'POST',body:JSON.stringify({kept:!m.kept})});loadHistory();}
   if(a==='loop'){const au=el.querySelector('audio');au.loop=!au.loop;b.textContent=au.loop?'루프 켬':'루프 끔';}
-  if(a==='reuse'){$('#prompt').value=m.prompt;if(m.negative!==undefined)$('#neg').value=m.negative;if(m.guidance){$('#guid').value=m.guidance;$('#gv').textContent=m.guidance;}if(m.bpm)$('#bpm').value=m.bpm;$('#key').value=m.key||'';part=m.part||'';sum();window.scrollTo({top:0,behavior:'smooth'});}
+  if(a==='reuse'){$('#prompt').value=m.prompt;if(m.negative!==undefined)$('#neg').value=m.negative;if(m.guidance){$('#guid').value=m.guidance;$('#gv').textContent=m.guidance;}setKind(m.kind==='sample'?'sample':'loop');if(m.bpm)$('#bpm').value=m.bpm;$('#key').value=m.key||'';if(m.kind==='sample')$('#ssec').value=m.seconds;part=m.part||'';sum();window.scrollTo({top:0,behavior:'smooth'});}
   if(a==='mix')addTrack(m);
   if(a==='studio')openStudio({meta:m});
   if(a==='save'){const bl=await (await fetch(url(n))).blob();const u=URL.createObjectURL(bl);const l=document.createElement('a');l.href=u;l.download=n+'.wav';document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);}
