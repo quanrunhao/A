@@ -1,0 +1,406 @@
+import os, re, json, time, queue, random, secrets, threading, subprocess, webbrowser, io, base64
+import urllib.request, urllib.error
+from pathlib import Path
+from typing import Optional
+
+from fastapi import FastAPI, Request, HTTPException
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+import uvicorn
+
+APP_NAME = "LoopLab"
+SERVER_VERSION = "1"      # 화면 버전(V00N)은 GitHub의 looplab/index.html 안에 있습니다
+
+GH_REPO = "quanrunhao/A"
+GH_RAW = f"https://raw.githubusercontent.com/{GH_REPO}/main/looplab/"
+PAGES_URL = "https://quanrunhao.github.io/A/looplab/"
+EP_BRANCH, EP_PATH = "endpoint", "looplab/endpoint.json"
+WEB_FILES = ["index.html", "manifest.webmanifest", "sw.js", "icon-192.png", "icon-512.png", "apple-touch-icon.png"]
+
+BASE = Path(__file__).parent.resolve()
+OUT = BASE / "output"
+WEB = BASE / "web"
+OUT.mkdir(exist_ok=True)
+WEB.mkdir(exist_ok=True)
+PORT = int(os.environ.get("PORT", "8000"))
+MOCK = os.environ.get("MOCK") == "1"            # 테스트용(모델 없이 가짜 소리)
+NO_TUNNEL = os.environ.get("NO_TUNNEL") == "1"
+
+
+# ---------------------------------------------------------------- 접속 키
+def load_key():
+    if os.environ.get("ACCESS_KEY"):
+        return os.environ["ACCESS_KEY"]
+    f = BASE / "key.txt"
+    if f.exists() and f.read_text(encoding="utf-8").strip():
+        return f.read_text(encoding="utf-8").strip()
+    alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+    k = "".join(secrets.choice(alphabet) for _ in range(8))
+    f.write_text(k, encoding="utf-8")
+    return k
+
+
+KEY = load_key()
+tunnel_url = None
+published = False
+
+
+# ---------------------------------------------------------------- 모델
+pipe = None
+model = {"ready": False, "error": None}
+
+
+def load_model():
+    global pipe
+    try:
+        if MOCK:
+            time.sleep(1.5)
+        else:
+            import torch
+            from diffusers import StableAudioPipeline
+            pipe = StableAudioPipeline.from_pretrained(
+                "stabilityai/stable-audio-open-1.0", torch_dtype=torch.float16
+            ).to("cuda")
+        model["ready"] = True
+        print("[모델] 준비 완료")
+    except Exception as e:
+        model["error"] = str(e)
+        print("[모델] 로딩 실패:", e)
+
+
+def mock_audio(sec, bpm, seed, sr=44100):
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    n = int(sec * sr)
+    y = np.zeros(n)
+    beat = 60 / (bpm or 120)
+    t0 = 0.0
+    while t0 < sec:
+        i = int(t0 * sr)
+        m = min(n - i, int(0.25 * sr))
+        tt = np.arange(m) / sr
+        y[i:i + m] += np.sin(2 * np.pi * (50 + 100 * np.exp(-tt * 30)) * tt) * np.exp(-tt * 12)
+        t0 += beat
+    y += rng.normal(0, 0.01, n)
+    return [np.stack([y, y], 1).astype("float32")], sr
+
+
+def generate(p):
+    import numpy as np
+    import soundfile as sf
+    seed = random.randint(0, 2**31 - 1)
+    full = p["prompt"]
+    if p.get("bpm"):
+        full += f", {p['bpm']} BPM"
+    if p.get("key"):
+        full += f", {p['key']}"
+    if MOCK:
+        arrs, sr = mock_audio(p["seconds"], p.get("bpm"), seed)
+        arrs = arrs * p["count"]
+    else:
+        import torch
+        audios = pipe(
+            full,
+            negative_prompt="low quality, noise, distortion",
+            num_inference_steps=p["steps"],
+            audio_end_in_s=p["seconds"],
+            num_waveforms_per_prompt=p["count"],
+            generator=torch.Generator("cuda").manual_seed(seed),
+        ).audios
+        arrs = [a.T.float().cpu().numpy() for a in audios]
+        sr = pipe.vae.sampling_rate
+        torch.cuda.empty_cache()
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    names = []
+    for i, a in enumerate(arrs):
+        a = np.clip(a, -1.0, 1.0)
+        name = f"{stamp}_{seed}_{i}"
+        sf.write(str(OUT / f"{name}.wav"), a, sr, subtype="PCM_16")
+        meta = {
+            "name": name, "prompt": p["prompt"], "full": full, "part": p.get("part", ""),
+            "bpm": p.get("bpm"), "key": p.get("key", ""), "seconds": p["seconds"],
+            "steps": p["steps"], "seed": seed, "created": time.time(),
+        }
+        (OUT / f"{name}.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        names.append(name)
+    return names
+
+
+jobs = {}
+order = []
+q = queue.Queue()
+
+
+def worker():
+    while True:
+        jid = q.get()
+        job = jobs[jid]
+        while not model["ready"] and not model["error"]:
+            time.sleep(0.5)
+        job["status"] = "running"
+        job["started"] = time.time()
+        try:
+            if model["error"]:
+                raise RuntimeError("모델 로딩 실패: " + model["error"])
+            job["files"] = generate(job["params"])
+            job["status"] = "done"
+        except Exception as e:
+            job["status"] = "error"
+            job["error"] = str(e)
+            print("[생성 오류]", e)
+        finally:
+            if jid in order:
+                order.remove(jid)
+
+
+# ---------------------------------------------------------------- 앱
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+fails = {}
+
+
+def client_ip(request: Request):
+    return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "?")
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    p = request.url.path
+    if request.method == "OPTIONS":
+        return await call_next(request)
+    if (p.startswith("/api/") and p != "/api/version") or p.startswith("/out/"):
+        ip = client_ip(request)
+        now = time.time()
+        lst = [t for t in fails.get(ip, []) if now - t < 600]
+        fails[ip] = lst
+        if len(lst) >= 10:
+            return JSONResponse({"detail": "too many attempts"}, status_code=429)
+        k = request.headers.get("x-key") or request.query_params.get("k", "")
+        if not secrets.compare_digest(k.encode(), KEY.encode()):
+            lst.append(now)
+            return JSONResponse({"detail": "unauthorized"}, status_code=401)
+    return await call_next(request)
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"https://quanrunhao\.github\.io|http://127\.0\.0\.1:\d+|http://localhost:\d+",
+    allow_methods=["*"], allow_headers=["*"],
+)
+
+
+def is_local(request: Request):
+    h = request.headers
+    if any(x in h for x in ("cf-connecting-ip", "x-forwarded-for", "cf-ray")):
+        return False
+    return (request.client.host if request.client else "") in ("127.0.0.1", "::1")
+
+
+@app.get("/api/version")
+def version():
+    return {"version": SERVER_VERSION}
+
+
+@app.get("/api/status")
+def status():
+    waiting = sum(1 for j in order if jobs[j]["status"] in ("queued", "running"))
+    return {"ready": model["ready"], "error": model["error"], "busy": waiting, "mock": MOCK}
+
+
+class Gen(BaseModel):
+    prompt: str
+    bpm: Optional[int] = None
+    key: str = ""
+    seconds: float = 8
+    count: int = 1
+    steps: int = 100
+    part: str = ""
+
+
+@app.post("/api/generate")
+def api_generate(g: Gen):
+    prompt = g.prompt.strip()[:300]
+    if not prompt:
+        raise HTTPException(400, "프롬프트를 입력하세요")
+    params = {
+        "prompt": prompt,
+        "bpm": g.bpm if g.bpm and 40 <= g.bpm <= 240 else None,
+        "key": g.key.strip()[:20],
+        "seconds": round(min(max(g.seconds, 1.0), 47.0), 2),
+        "count": min(max(g.count, 1), 4),
+        "steps": min(max(g.steps, 20), 200),
+        "part": g.part.strip()[:20],
+    }
+    jid = secrets.token_hex(6)
+    jobs[jid] = {"id": jid, "status": "queued", "params": params, "created": time.time()}
+    order.append(jid)
+    q.put(jid)
+    return {"id": jid}
+
+
+@app.get("/api/jobs/{jid}")
+def api_job(jid: str):
+    j = jobs.get(jid)
+    if not j:
+        raise HTTPException(404, "없는 작업")
+    ahead = 0
+    for x in order:
+        if x == jid:
+            break
+        ahead += 1
+    return {"id": jid, "status": j["status"], "error": j.get("error"), "files": j.get("files", []),
+            "ahead": ahead, "elapsed": (time.time() - j["started"]) if j.get("started") else 0}
+
+
+NAME_RE = re.compile(r"^[0-9A-Za-z_\-]+$")
+
+
+@app.get("/api/history")
+def api_history():
+    items = []
+    for f in sorted(OUT.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:80]:
+        try:
+            m = json.loads(f.read_text(encoding="utf-8"))
+            if (OUT / f"{m['name']}.wav").exists():
+                items.append(m)
+        except Exception:
+            pass
+    return {"items": items}
+
+
+@app.delete("/api/history/{name}")
+def api_delete(name: str):
+    if not NAME_RE.match(name):
+        raise HTTPException(400, "잘못된 이름")
+    for ext in ("wav", "json"):
+        (OUT / f"{name}.{ext}").unlink(missing_ok=True)
+    return {"ok": True}
+
+
+@app.get("/out/{name}.wav")
+def out_file(name: str):
+    if not NAME_RE.match(name) or not (OUT / f"{name}.wav").exists():
+        raise HTTPException(404, "없는 파일")
+    return FileResponse(OUT / f"{name}.wav", media_type="audio/wav", filename=f"{name}.wav",
+                        content_disposition_type="inline")
+
+
+# ---- PC에서만 열리는 공유 페이지 (QR)
+@app.get("/share", response_class=HTMLResponse)
+def share(request: Request):
+    if not is_local(request):
+        raise HTTPException(404, "not found")
+    if not tunnel_url:
+        body = "<p>외부 주소를 만드는 중입니다…</p><meta http-equiv='refresh' content='3'>"
+    else:
+        pub = "<p style='color:#20e3b2'>고정 주소가 자동 갱신되었습니다.</p>" if published else \
+              "<p style='color:#ffd166'>고정 주소 자동 갱신이 꺼져 있습니다(gh_token.txt 없음). 아래 임시 주소로만 접속됩니다.</p>"
+        body = (f"<p>휴대폰 카메라로 QR을 찍으면 바로 로그인됩니다.</p><img src='/share/qr.png' width=260>"
+                f"<p>고정 주소: <b>{PAGES_URL}</b></p><p>임시 주소: <b>{tunnel_url}</b></p>"
+                f"<p>접속 키: <b style='font-size:28px;letter-spacing:3px'>{KEY}</b></p>{pub}"
+                f"<p style='color:#8b95b0'>홈 화면에 추가한 앱에서는 키를 한 번 직접 입력해야 합니다.</p>")
+    return HTMLResponse(f"<meta charset=utf-8><body style='font-family:sans-serif;background:#0b0d14;color:#e8ecf7;"
+                        f"text-align:center;padding:30px'><h2>{APP_NAME}</h2>{body}")
+
+
+@app.get("/share/qr.png")
+def share_qr(request: Request):
+    if not is_local(request) or not tunnel_url:
+        raise HTTPException(404, "not found")
+    import qrcode
+    img = qrcode.make(f"{PAGES_URL}?k={KEY}" if published else f"{tunnel_url}/?k={KEY}")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return Response(buf.getvalue(), media_type="image/png")
+
+
+# ---------------------------------------------------------------- GitHub 연동
+def sync_web():
+    """GitHub에 올라간 최신 화면 파일을 받아 web/ 에 저장 (실패하면 기존 파일 사용)."""
+    if os.environ.get("NO_SYNC") == "1":
+        return
+    ok = 0
+    for f in WEB_FILES:
+        try:
+            req = urllib.request.Request(GH_RAW + f + f"?t={int(time.time())}", headers={"User-Agent": "looplab"})
+            data = urllib.request.urlopen(req, timeout=20).read()
+            (WEB / f).write_bytes(data)
+            ok += 1
+        except Exception as e:
+            print(f"[동기화] {f} 실패: {e}")
+    print(f"[동기화] 화면 파일 {ok}/{len(WEB_FILES)}개 최신화")
+
+
+def publish_endpoint(url):
+    """현재 외부 주소를 GitHub(endpoint 브랜치)에 기록 -> 고정 주소 페이지가 이걸 읽고 찾아옴."""
+    global published
+    tf = BASE / "gh_token.txt"
+    if not tf.exists() or not tf.read_text(encoding="utf-8").strip():
+        print("[게시] gh_token.txt 가 없어 고정 주소 자동 갱신을 건너뜁니다.")
+        return
+    tok = tf.read_text(encoding="utf-8").strip()
+    api = os.environ.get("GH_API", "https://api.github.com") + f"/repos/{GH_REPO}/contents/{EP_PATH}"
+    hdr = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json",
+           "User-Agent": "looplab", "X-GitHub-Api-Version": "2022-11-28"}
+    try:
+        sha = None
+        try:
+            r = urllib.request.urlopen(urllib.request.Request(f"{api}?ref={EP_BRANCH}", headers=hdr), timeout=20)
+            sha = json.loads(r.read())["sha"]
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+        body = {"message": "endpoint", "branch": EP_BRANCH,
+                "content": base64.b64encode(json.dumps({"url": url, "ts": int(time.time())}).encode()).decode()}
+        if sha:
+            body["sha"] = sha
+        req = urllib.request.Request(api, data=json.dumps(body).encode(), headers={**hdr, "Content-Type": "application/json"}, method="PUT")
+        urllib.request.urlopen(req, timeout=20).read()
+        published = True
+        print("[게시] 고정 주소 페이지에 현재 접속 주소를 기록했습니다.")
+    except Exception as e:
+        print("[게시] 실패:", e, "(토큰 권한/저장소 이름을 확인하세요)")
+
+
+# ---------------------------------------------------------------- 터널 (외부 주소)
+def start_tunnel():
+    global tunnel_url
+    exe = BASE / "cloudflared.exe"
+    try:
+        if not exe.exists():
+            import urllib.request
+            print("[터널] cloudflared 다운로드 중...")
+            urllib.request.urlretrieve(
+                "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe",
+                str(exe))
+        proc = subprocess.Popen(
+            [str(exe), "tunnel", "--url", f"http://127.0.0.1:{PORT}", "--no-autoupdate"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="ignore")
+        for line in proc.stdout:
+            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
+            if m and not tunnel_url:
+                tunnel_url = m.group(0)
+                print("\n" + "=" * 60)
+                publish_endpoint(tunnel_url)
+                print("  고정 주소 :", PAGES_URL)
+                print("  임시 주소 :", tunnel_url)
+                print("  접속 키   :", KEY)
+                print("  (PC 브라우저에 QR 페이지를 엽니다)")
+                print("=" * 60 + "\n")
+                webbrowser.open(f"http://127.0.0.1:{PORT}/share")
+    except Exception as e:
+        print("[터널] 실패:", e)
+
+
+if __name__ == "__main__":
+    sync_web()
+    if not (WEB / "index.html").exists():
+        raise SystemExit("화면 파일(web/index.html)이 없습니다. 인터넷 연결을 확인하고 다시 실행하세요.")
+    app.mount("/", StaticFiles(directory=str(WEB), html=True), name="web")
+    threading.Thread(target=load_model, daemon=True).start()
+    threading.Thread(target=worker, daemon=True).start()
+    if not NO_TUNNEL:
+        threading.Thread(target=start_tunnel, daemon=True).start()
+    print(f"\n{APP_NAME}  ·  PC 주소: http://127.0.0.1:{PORT}  ·  접속 키: {KEY}\n")
+    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")

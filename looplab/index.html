@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LoopLab</title>
+<meta name="theme-color" content="#0b0d14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="LoopLab">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#0b0d14;--card:#141826;--card2:#1a2033;--line:#252c42;--txt:#e8ecf7;--mut:#8b95b0;--acc:#7c5cff;--acc2:#20e3b2;--bad:#ff6b81}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+body{padding:calc(env(safe-area-inset-top) + 8px) 14px calc(env(safe-area-inset-bottom) + 90px);max-width:720px;margin:0 auto}
+header{display:flex;align-items:center;gap:10px;padding:10px 2px 14px}
+.logo{display:flex;align-items:center;gap:9px;font-weight:800;font-size:22px;letter-spacing:.3px}
+.ver{font-size:11px;font-weight:700;color:var(--acc2);border:1px solid #20e3b255;background:#20e3b21a;border-radius:99px;padding:2px 8px;letter-spacing:.5px}
+.dot{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mut)}
+.dot i{width:9px;height:9px;border-radius:50%;background:#e0b341;display:inline-block}
+.dot.ok i{background:var(--acc2)}.dot.err i{background:var(--bad)}
+#upd{display:none;width:100%;margin:0 0 12px;padding:11px 14px;border-radius:12px;border:0;font-size:14px;font-weight:700;color:#06210f;background:linear-gradient(90deg,var(--acc2),#8af5d6)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:14px}
+h3{margin:0 0 10px;font-size:13px;color:var(--mut);font-weight:700;letter-spacing:.6px;text-transform:uppercase}
+textarea,input,select{width:100%;background:var(--card2);color:var(--txt);border:1px solid var(--line);border-radius:11px;padding:11px 12px;font-size:16px;font-family:inherit;outline:none}
+textarea{min-height:76px;resize:vertical}
+textarea:focus,input:focus,select:focus{border-color:var(--acc)}
+.chips{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 10px}
+.chip{border:1px solid var(--line);background:var(--card2);color:var(--txt);border-radius:99px;padding:7px 13px;font-size:13px;cursor:pointer}
+.chip.on{background:var(--acc);border-color:var(--acc)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.grid label{font-size:12px;color:var(--mut);display:block;margin:0 0 4px}
+.sum{margin:12px 2px 0;font-size:13px;color:var(--mut)}
+.sum b{color:var(--txt)}
+.go{width:100%;margin-top:12px;padding:15px;border:0;border-radius:14px;font-size:17px;font-weight:800;color:#fff;background:linear-gradient(90deg,var(--acc),#5b8cff);cursor:pointer}
+.go:disabled{opacity:.5}
+.job{display:none;margin-top:12px;padding:11px 12px;border-radius:11px;background:var(--card2);font-size:14px;align-items:center;gap:10px}
+.spin{width:16px;height:16px;border:2px solid var(--line);border-top-color:var(--acc2);border-radius:50%;animation:s 0.8s linear infinite;flex:none}
+@keyframes s{to{transform:rotate(360deg)}}
+.item{border:1px solid var(--line);background:var(--card2);border-radius:13px;padding:11px;margin-top:10px}
+.item .t{font-size:14px;line-height:1.4;margin-bottom:4px;word-break:break-word}
+.item .m{font-size:12px;color:var(--mut);margin-bottom:8px}
+.tag{display:inline-block;background:#7c5cff33;color:#b9a8ff;border-radius:6px;padding:1px 7px;margin-right:6px;font-size:11px;font-weight:700}
+audio{width:100%;height:38px}
+.row{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--txt);border-radius:9px;padding:7px 11px;font-size:13px;text-decoration:none;cursor:pointer}
+.btn.pri{border-color:var(--acc2);color:var(--acc2)}
+.btn.del{color:var(--bad)}
+.empty{color:var(--mut);font-size:14px;padding:8px 2px}
+#mixbar{position:fixed;left:0;right:0;bottom:0;padding:10px 14px calc(env(safe-area-inset-bottom) + 10px);background:#0e1220f2;backdrop-filter:blur(10px);border-top:1px solid var(--line);display:none;z-index:5}
+#mixbar .in{max-width:720px;margin:0 auto}
+.trk{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:12px}
+.trk .n{flex:0 0 38%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.trk input[type=range]{flex:1;padding:0;height:24px;background:none;border:0;accent-color:#20e3b2}
+.trk button{background:none;border:0;color:var(--mut);font-size:15px;padding:4px 6px}
+.mrow{display:flex;gap:8px;margin-top:8px}
+.mrow .go{margin:0;padding:11px;font-size:15px}
+.mrow .btn{padding:0 16px;white-space:nowrap}
+#login{display:none;text-align:center;padding:30px 4px}
+#login input{text-align:center;letter-spacing:2px;margin:12px 0}
+.err{color:var(--bad);font-size:13px;min-height:18px}
+h3.hd{display:flex;align-items:center;justify-content:space-between}
+h3.hd .dot{margin-left:0;text-transform:none;letter-spacing:0}
+.seg{margin-left:auto;display:flex;background:var(--card);border:1px solid var(--line);border-radius:11px;padding:3px;flex:none}
+.seg button{border:0;background:none;color:var(--mut);padding:6px 10px;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;white-space:nowrap}
+.seg button.on{background:var(--acc);color:#fff}
+.pconly{display:none}
+body.pc{max-width:1280px;padding-bottom:170px}
+body.pc .logo{font-size:26px}
+body.pc #layout{display:grid;grid-template-columns:430px 1fr;gap:18px;align-items:start}
+body.pc #left{position:sticky;top:14px}
+body.pc #list{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:12px}
+body.pc .item{margin-top:0}
+body.pc #mixbar .in{max-width:1280px}
+body.pc #tracks{display:grid;grid-template-columns:1fr 1fr;column-gap:28px}
+body.pc .pconly{display:block;color:var(--mut);font-size:12px;margin-top:10px;text-align:center}
+@media(max-width:900px){body.pc #layout{grid-template-columns:1fr}body.pc #left{position:static}}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">
+    <svg width="30" height="30" viewBox="0 0 30 30"><defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#20e3b2"/></linearGradient></defs>
+      <rect x="2" y="11" width="3.4" height="8" rx="1.7" fill="url(#g)"/><rect x="7.6" y="7" width="3.4" height="16" rx="1.7" fill="url(#g)"/>
+      <rect x="13.2" y="2.5" width="3.4" height="25" rx="1.7" fill="url(#g)"/><rect x="18.8" y="8.5" width="3.4" height="13" rx="1.7" fill="url(#g)"/>
+      <rect x="24.4" y="12" width="3.4" height="6" rx="1.7" fill="url(#g)"/></svg>
+    <span>LoopLab</span>
+  </div>
+  <span class="ver" id="ver"></span>
+  <div class="seg"><button data-m="phone">📱 폰</button><button data-m="pc">🖥 PC</button></div>
+</header>
+
+<button id="upd"></button>
+
+<div id="offline" class="card" style="display:none">
+  <h3>서버 연결</h3>
+  <p id="offlinemsg" style="color:var(--mut);font-size:14px;margin:0 0 12px">연결 중…</p>
+  <button class="go" id="retry" style="margin-top:0">다시 시도</button>
+  <input id="manual" placeholder="서버 주소 직접 입력 (선택)" style="margin-top:12px">
+  <button class="btn" id="manualgo" style="margin-top:8px;width:100%;padding:11px">이 주소로 연결</button>
+</div>
+
+<div id="login" class="card">
+  <h3>접속 키</h3>
+  <p style="color:var(--mut);font-size:14px;margin:0">PC 화면에 표시된 키를 입력하세요.</p>
+  <input id="keyin" autocapitalize="off" autocomplete="off" autocorrect="off" placeholder="접속 키">
+  <div class="err" id="loginerr"></div>
+  <button class="go" id="loginbtn">입장</button>
+</div>
+
+<div id="app" style="display:none"><div id="layout">
+  <div id="left">
+  <div class="card">
+    <h3 class="hd"><span>무엇을 만들까요?</span><span class="dot" id="dot"><i></i><span id="dotx">연결 중</span></span></h3>
+    <div class="chips" id="chips"></div>
+    <textarea id="prompt" placeholder="영어로 입력 (예: tight house drum loop, punchy kick, crisp hi-hats)"></textarea>
+    <div class="grid">
+      <div><label>BPM</label><input id="bpm" type="number" inputmode="numeric" value="120" min="40" max="240"></div>
+      <div><label>키(선택)</label>
+        <select id="key"><option value="">없음</option></select></div>
+      <div><label>길이</label><select id="bars">
+        <option value="1">1마디</option><option value="2">2마디</option><option value="4" selected>4마디</option>
+        <option value="8">8마디</option><option value="16">16마디</option><option value="sec">초 직접</option></select></div>
+      <div><label>개수</label><select id="count"><option>1</option><option>2</option><option selected>3</option><option>4</option></select></div>
+      <div id="secwrap" style="display:none"><label>초</label><input id="sec" type="number" inputmode="decimal" value="8" min="1" max="47"></div>
+      <div><label>품질</label><select id="steps"><option value="50">빠름</option><option value="100" selected>보통</option><option value="200">높음(느림)</option></select></div>
+    </div>
+    <div class="sum" id="sum"></div>
+    <button class="go" id="go">만들기</button>
+    <div class="job" id="job"><div class="spin"></div><div id="jobx"></div></div>
+    <div class="pconly">Ctrl+Enter 만들기 · Space 믹서 재생/정지</div>
+  </div>
+  </div>
+
+  <div id="right">
+  <div class="card">
+    <h3>결과 · 히스토리</h3>
+    <div id="list"><div class="empty">아직 없습니다.</div></div>
+  </div>
+  </div>
+</div></div>
+
+<div id="mixbar"><div class="in">
+  <div id="tracks"></div>
+  <div class="mrow">
+    <button class="go" id="mixplay">▶ 같이 재생</button>
+    <button class="btn" id="mixclear">비우기</button>
+  </div>
+</div></div>
+
+<script>
+const VERSION='V003';
+let KEY=localStorage.getItem('ll_key')||'';
+const qs=new URLSearchParams(location.search);
+let API='';
+if(qs.get('k')){KEY=qs.get('k');localStorage.setItem('ll_key',KEY);}
+if(qs.get('api')){localStorage.setItem('ll_api',qs.get('api').replace(/\/$/,''));}
+if(qs.get('k')||qs.get('api'))history.replaceState(null,'',location.pathname);
+const REPO='quanrunhao/A',EP_BRANCH='endpoint',EP_PATH='looplab/endpoint.json';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function api(path,opt={}){
+  opt.headers=Object.assign({'X-Key':KEY,'Content-Type':'application/json'},opt.headers||{});
+  const r=await fetch(API+path,opt);
+  if(r.status===401){showLogin();throw new Error('unauthorized');}
+  if(!r.ok){let m='';try{m=(await r.json()).detail||''}catch(e){}throw new Error(m||('오류 '+r.status));}
+  return r.json();
+}
+const url=n=>API+'/out/'+n+'.wav?k='+encodeURIComponent(KEY);
+
+/* ---------- 폰 / PC 보기 ---------- */
+let MODE=localStorage.getItem('ll_mode')||(innerWidth>=1000?'pc':'phone');
+function setMode(m){MODE=m;localStorage.setItem('ll_mode',m);document.body.classList.toggle('pc',m==='pc');
+  document.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('on',b.dataset.m===m));}
+document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>setMode(b.dataset.m));
+setMode(MODE);
+document.addEventListener('keydown',e=>{
+  if($('#app').style.display==='none')return;
+  if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();$('#go').click();}
+  if(e.code==='Space'&&MODE==='pc'&&trk.length&&!/INPUT|TEXTAREA|SELECT|BUTTON/.test(document.activeElement.tagName)){e.preventDefault();$('#mixplay').click();}
+});
+
+/* ---------- 로그인 ---------- */
+function showLogin(msg){$('#login').style.display='block';$('#app').style.display='none';if(msg)$('#loginerr').textContent=msg;}
+$('#loginbtn').onclick=async()=>{
+  KEY=$('#keyin').value.trim();localStorage.setItem('ll_key',KEY);$('#loginerr').textContent='';
+  try{await api('/api/status');enter();}catch(e){$('#loginerr').textContent='키가 맞지 않습니다.';}
+};
+$('#keyin').addEventListener('keydown',e=>{if(e.key==='Enter')$('#loginbtn').click();});
+function enter(){$('#login').style.display='none';$('#app').style.display='block';loadHistory();poll();}
+
+/* ---------- 입력 UI ---------- */
+const PRESETS=[
+ ['Drums','tight drum loop, punchy kick, crisp hi-hats, no melody'],
+ ['Bass','deep sub bass loop, warm analog, no drums'],
+ ['Melody','catchy synth lead melody loop, no drums'],
+ ['Chords','soft piano chord loop, no drums'],
+ ['Pad','lush ambient pad, evolving, no drums'],
+ ['Perc','percussion loop, shakers and congas, no kick'],
+ ['FX','riser sweep transition effect']];
+let part='';
+PRESETS.forEach(([n,t])=>{const b=document.createElement('button');b.className='chip';b.textContent=n;
+  b.onclick=()=>{part=n;$('#prompt').value=t;[...$('#chips').children].forEach(c=>c.classList.toggle('on',c===b));};
+  $('#chips').appendChild(b);});
+['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'].forEach(k=>['major','minor'].forEach(m=>{
+  const o=document.createElement('option');o.value=k+' '+m;o.textContent=k+' '+m;$('#key').appendChild(o);}));
+function secs(){
+  const bpm=+$('#bpm').value||120,b=$('#bars').value;
+  let s=b==='sec'?(+$('#sec').value||8):(+b)*4*60/bpm;
+  return Math.min(47,Math.max(1,Math.round(s*100)/100));
+}
+function sum(){
+  const b=$('#bars').value;$('#secwrap').style.display=b==='sec'?'block':'none';
+  const s=secs();const over=b!=='sec'&&(+b)*4*60/(+$('#bpm').value||120)>47;
+  $('#sum').innerHTML='길이 <b>'+s+'초</b> · <b>'+($('#bpm').value||120)+' BPM</b>'+(over?' <span style="color:var(--bad)">(최대 47초로 제한)</span>':'');
+}
+['bpm','bars','sec'].forEach(i=>$('#'+i).addEventListener('input',sum));sum();
+
+/* ---------- 생성 ---------- */
+let busyJob=null;
+$('#go').onclick=async()=>{
+  const prompt=$('#prompt').value.trim();if(!prompt){$('#prompt').focus();return;}
+  $('#go').disabled=true;
+  try{
+    const r=await api('/api/generate',{method:'POST',body:JSON.stringify({prompt,bpm:+$('#bpm').value||null,key:$('#key').value,
+      seconds:secs(),count:+$('#count').value,steps:+$('#steps').value,part})});
+    watch(r.id);
+  }catch(e){alert(e.message);$('#go').disabled=false;}
+};
+async function watch(id){
+  const box=$('#job');box.style.display='flex';
+  const tick=async()=>{
+    let j;try{j=await api('/api/jobs/'+id);}catch(e){box.style.display='none';$('#go').disabled=false;return;}
+    if(j.status==='queued')$('#jobx').textContent='대기 중… 앞에 '+j.ahead+'개';
+    else if(j.status==='running')$('#jobx').textContent='만드는 중… '+Math.floor(j.elapsed)+'초';
+    if(j.status==='done'){box.style.display='none';$('#go').disabled=false;loadHistory();return;}
+    if(j.status==='error'){$('#jobx').textContent='실패: '+j.error;$('#go').disabled=false;return;}
+    setTimeout(tick,1000);
+  };tick();
+}
+
+/* ---------- 히스토리 ---------- */
+let items=[];
+async function loadHistory(){
+  try{items=(await api('/api/history')).items;}catch(e){return;}
+  const L=$('#list');
+  if(!items.length){L.innerHTML='<div class="empty">아직 없습니다.</div>';return;}
+  L.innerHTML=items.map(m=>`<div class="item" data-n="${m.name}">
+    <div class="t">${m.part?`<span class="tag">${esc(m.part)}</span>`:''}${esc(m.prompt)}</div>
+    <div class="m">${m.bpm?m.bpm+' BPM · ':''}${esc(m.key||'')}${m.key?' · ':''}${m.seconds}초 · seed ${m.seed}</div>
+    <audio controls preload="none" src="${url(m.name)}"></audio>
+    <div class="row">
+      <button class="btn pri" data-a="mix">+ 믹서</button>
+      <button class="btn" data-a="loop">루프 끔</button>
+      <button class="btn" data-a="save">저장</button>
+      <button class="btn" data-a="reuse">프롬프트 재사용</button>
+      <button class="btn del" data-a="del">삭제</button>
+    </div></div>`).join('');
+}
+$('#list').addEventListener('click',async e=>{
+  const b=e.target.closest('button[data-a]');if(!b)return;
+  const el=b.closest('.item'),n=el.dataset.n,m=items.find(x=>x.name===n),a=b.dataset.a;
+  if(a==='del'){if(confirm('삭제할까요?')){await api('/api/history/'+n,{method:'DELETE'});loadHistory();}}
+  if(a==='loop'){const au=el.querySelector('audio');au.loop=!au.loop;b.textContent=au.loop?'루프 켬':'루프 끔';}
+  if(a==='reuse'){$('#prompt').value=m.prompt;if(m.bpm)$('#bpm').value=m.bpm;$('#key').value=m.key||'';part=m.part||'';sum();window.scrollTo({top:0,behavior:'smooth'});}
+  if(a==='mix')addTrack(m);
+  if(a==='save'){const bl=await (await fetch(url(n))).blob();const u=URL.createObjectURL(bl);const l=document.createElement('a');l.href=u;l.download=n+'.wav';document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);}
+});
+
+/* ---------- 믹서 (여러 루프 동시 재생) ---------- */
+let ctx=null,trk=[],playing=false;
+async function addTrack(m){
+  if(!ctx)ctx=new (window.AudioContext||window.webkitAudioContext)();
+  if(ctx.state==='suspended')ctx.resume();
+  if(trk.find(t=>t.name===m.name))return;
+  const buf=await ctx.decodeAudioData(await (await fetch(url(m.name))).arrayBuffer());
+  const g=ctx.createGain();g.gain.value=0.8;g.connect(ctx.destination);
+  trk.push({name:m.name,label:(m.part||'loop')+' · '+m.prompt,buf,gain:g,src:null,muted:false,vol:0.8});
+  renderMix();if(playing)startAll();
+}
+function renderMix(){
+  $('#mixbar').style.display=trk.length?'block':'none';
+  $('#tracks').innerHTML=trk.map((t,i)=>`<div class="trk"><span class="n">${esc(t.label)}</span>
+    <input type="range" min="0" max="1" step="0.01" value="${t.vol}" data-i="${i}">
+    <button data-m="${i}">${t.muted?'🔇':'🔊'}</button><button data-r="${i}">✕</button></div>`).join('');
+  $('#mixplay').textContent=playing?'■ 정지':'▶ 같이 재생';
+}
+function applyGain(t){t.gain.gain.value=t.muted?0:t.vol;}
+$('#tracks').addEventListener('input',e=>{const i=e.target.dataset.i;if(i===undefined)return;trk[i].vol=+e.target.value;applyGain(trk[i]);});
+$('#tracks').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.m!==undefined){const t=trk[b.dataset.m];t.muted=!t.muted;applyGain(t);renderMix();}
+  if(b.dataset.r!==undefined){const t=trk.splice(b.dataset.r,1)[0];try{t.src&&t.src.stop();}catch(_){}renderMix();}
+});
+function stopAll(){trk.forEach(t=>{try{t.src&&t.src.stop();}catch(_){}t.src=null;});playing=false;}
+function startAll(){
+  const at=ctx.currentTime+0.08;
+  trk.forEach(t=>{try{t.src&&t.src.stop();}catch(_){}
+    const s=ctx.createBufferSource();s.buffer=t.buf;s.loop=true;s.connect(t.gain);s.start(at);t.src=s;});
+  playing=true;
+}
+$('#mixplay').onclick=async()=>{
+  if(!ctx)return;await ctx.resume();
+  document.querySelectorAll('audio').forEach(a=>a.pause());
+  if(playing)stopAll();else startAll();renderMix();
+};
+$('#mixclear').onclick=()=>{stopAll();trk=[];renderMix();};
+
+/* ---------- 상태 / 버전 확인 ---------- */
+async function poll(){
+  try{
+    const s=await api('/api/status');
+    const d=$('#dot');d.className='dot '+(s.error?'err':s.ready?'ok':'');
+    $('#dotx').textContent=s.error?'모델 오류':!s.ready?'모델 준비 중':(s.mock?'테스트 모드':(s.busy?'작업 중':'준비됨'));
+    failN=0;
+  }catch(e){
+    if(e.message!=='unauthorized'){failN++;$('#dot').className='dot err';$('#dotx').textContent='연결 끊김';
+      if(failN>=2&&!SAME){failN=0;if(await connect()){loadHistory();}}}
+  }
+  setTimeout(poll,4000);
+}
+let failN=0;
+$('#ver').textContent=VERSION;
+let newVer=null;
+async function checkVersion(){
+  try{
+    const r=await fetch('index.html?t='+Date.now(),{cache:'no-store'});const mm=(await r.text()).match(/const VERSION='([^']+)'/);const v=mm&&mm[1];
+    if(v&&v!==VERSION){newVer=v;const u=$('#upd');u.style.display='block';u.textContent='새 버전 '+v+' 이(가) 있어요 · 눌러서 업데이트';
+      $('#ver').style.color='#ffd166';}
+  }catch(e){}
+}
+$('#upd').onclick=async()=>{
+  try{const rs=await navigator.serviceWorker.getRegistrations();for(const r of rs)await r.unregister();
+    for(const k of await caches.keys())await caches.delete(k);}catch(e){}
+  location.replace(location.pathname+'?v='+Date.now());
+};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkVersion();});
+setInterval(checkVersion,60000);checkVersion();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+
+/* ---------- PC 서버 찾기 ---------- */
+let SAME=false;
+async function ping(base,ms=4000){
+  try{const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);
+    const r=await fetch(base+'/api/version',{signal:c.signal,cache:'no-store'});clearTimeout(t);
+    if(!r.ok)return false;const j=await r.json();return !!j.version;}catch(e){return false;}
+}
+async function fetchEndpoint(){
+  try{const r=await fetch(`https://api.github.com/repos/${REPO}/contents/${EP_PATH}?ref=${EP_BRANCH}`,{headers:{Accept:'application/vnd.github.raw+json'}});
+    if(r.ok){const j=await r.json();if(j.url)return j.url;}}catch(e){}
+  try{const r=await fetch(`https://raw.githubusercontent.com/${REPO}/${EP_BRANCH}/${EP_PATH}?t=${Date.now()}`,{cache:'no-store'});
+    const j=await r.json();return j.url||'';}catch(e){return '';}
+}
+async function connect(){
+  if(await ping('')){API='';SAME=true;return true;}
+  const cand=[localStorage.getItem('ll_api')];
+  for(let i=0;i<2;i++){
+    const ep=await fetchEndpoint();if(ep)cand.push(ep);
+    for(const u of [...new Set(cand.filter(Boolean))]){
+      if(await ping(u)){API=u;localStorage.setItem('ll_api',u);return true;}
+    }
+    await new Promise(r=>setTimeout(r,800));
+  }
+  return false;
+}
+function showOffline(){$('#offline').style.display='block';$('#login').style.display='none';$('#app').style.display='none';}
+async function boot(){
+  $('#offlinemsg').textContent='PC 서버에 연결하는 중…';$('#offline').style.display='block';
+  if(!(await connect())){$('#offlinemsg').textContent='PC 서버에 연결할 수 없어요. PC에서 start.bat이 켜져 있는지 확인하세요.';return;}
+  $('#offline').style.display='none';
+  if(!KEY){showLogin();return;}
+  try{await api('/api/status');enter();}catch(e){}
+}
+$('#retry').onclick=boot;
+$('#manualgo').onclick=()=>{const v=$('#manual').value.trim().replace(/\/$/,'');if(v){localStorage.setItem('ll_api',v);boot();}};
+boot();
+</script>
+</body>
+</html>
