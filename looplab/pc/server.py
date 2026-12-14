@@ -511,7 +511,7 @@ def ensure_sep_env(job):
         subprocess.run([sys.executable, "-m", "venv", str(SEP_VENV)], check=True)
     py = str(SEP_PY)
     log = BASE / "install.log"
-    for args in (["torch", "torchaudio", "--index-url", "https://download.pytorch.org/whl/cu124"],
+    for args in (["torch==2.6.0", "torchaudio==2.6.0", "--index-url", "https://download.pytorch.org/whl/cu124"],
                  ["soundfile", "julius", "openunmix", "dora-search", "einops", "pyyaml", "tqdm", "huggingface_hub"],
                  ["demucs==4.0.1", "--no-deps"]):   # lameenc(컴파일 필요)를 피하려고 의존성은 위에서 따로 설치
         r = subprocess.run([py, "-m", "pip", "install", "--disable-pip-version-check"] + args, capture_output=True, text=True)
@@ -696,21 +696,34 @@ def ensure_apollo(job):
     mark.write_text("1")
 
 
+TORCH_PIN = ["torch==2.6.0", "torchaudio==2.6.0", "torchvision==0.21.0", "--index-url", "https://download.pytorch.org/whl/cu124"]
+
+
+def pip_run(args, what):
+    r = subprocess.run([str(SEP_PY), "-m", "pip", "install", "--disable-pip-version-check"] + args, capture_output=True, text=True)
+    with open(BASE / "install.log", "a", encoding="utf-8") as f:
+        f.write("$ pip install " + " ".join(args) + "\n" + (r.stdout or "") + (r.stderr or "") + "\n")
+    if r.returncode:
+        tail = [l for l in ((r.stderr or "") + "\n" + (r.stdout or "")).splitlines() if l.strip()][-6:]
+        raise RuntimeError(what + " 설치 실패: " + " | ".join(tail)[-500:])
+
+
 def ensure_audiosr(job):
     mark = SEP_VENV / ".audiosr_ok"
-    if mark.exists():
+    fixed = SEP_VENV / ".torch260"
+    if mark.exists() and fixed.exists():
         return
     ensure_sep_env(job)
     job["msg"] = "AudioSR 설치 중 (처음 한 번, 몇 분)…"
-    py = str(SEP_PY)
-    steps = [["audiosr", "--no-deps"],
-             ["scipy", "librosa<0.11", "soundfile", "tqdm", "pyyaml", "einops", "chardet", "pandas", "unidecode",
-              "phonemizer", "torchlibrosa", "transformers>=4.46,<4.50", "huggingface_hub", "progressbar", "ftfy", "timm",
-              "regex", "requests", "pillow", "torchvision"]]
-    for a in steps:
-        r = subprocess.run([py, "-m", "pip", "install", "-q"] + a, capture_output=True, text=True)
-        if r.returncode:
-            raise RuntimeError("AudioSR 설치 실패: " + (r.stderr or r.stdout)[-300:])
+    if not mark.exists():
+        pip_run(["audiosr", "--no-deps"], "AudioSR")
+        pip_run(["scipy", "librosa<0.11", "soundfile", "tqdm", "pyyaml", "einops", "chardet", "pandas", "unidecode",
+                 "phonemizer", "torchlibrosa", "transformers>=4.46,<4.50", "huggingface_hub", "progressbar", "ftfy", "timm",
+                 "regex", "requests", "pillow"], "AudioSR 부품")
+    # PyPI의 torch/torchvision이 CUDA 빌드를 덮어쓰면 torchaudio와 버전이 어긋난다 → 세 개를 같은 버전으로 고정
+    job["msg"] = "torch 버전 맞추는 중…"
+    pip_run(TORCH_PIN, "torch")
+    fixed.write_text("1")
     mark.write_text("1")
 
 
