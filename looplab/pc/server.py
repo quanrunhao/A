@@ -510,11 +510,16 @@ def ensure_sep_env(job):
     if not SEP_PY.exists():
         subprocess.run([sys.executable, "-m", "venv", str(SEP_VENV)], check=True)
     py = str(SEP_PY)
+    log = BASE / "install.log"
     for args in (["torch", "torchaudio", "--index-url", "https://download.pytorch.org/whl/cu124"],
-                 ["demucs", "soundfile", "numpy<2"]):
-        r = subprocess.run([py, "-m", "pip", "install", "-q"] + args, capture_output=True, text=True)
+                 ["numpy<2", "soundfile", "julius", "openunmix", "dora-search", "einops", "pyyaml", "tqdm", "huggingface_hub"],
+                 ["demucs==4.0.1", "--no-deps"]):   # lameenc(컴파일 필요)를 피하려고 의존성은 위에서 따로 설치
+        r = subprocess.run([py, "-m", "pip", "install", "--disable-pip-version-check"] + args, capture_output=True, text=True)
+        with open(log, "a", encoding="utf-8") as f:
+            f.write("$ pip install " + " ".join(args) + "\n" + (r.stdout or "") + (r.stderr or "") + "\n")
         if r.returncode:
-            raise RuntimeError("설치 실패: " + (r.stderr or r.stdout)[-300:])
+            tail = [l for l in ((r.stderr or "") + "\n" + (r.stdout or "")).splitlines() if l.strip()][-6:]
+            raise RuntimeError("설치 실패 (" + args[0] + "): " + " | ".join(tail)[-500:])
     (SEP_VENV / ".ok").write_text("1")
 
 
