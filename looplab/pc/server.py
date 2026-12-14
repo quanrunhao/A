@@ -711,7 +711,8 @@ def pip_run(args, what):
 def ensure_audiosr(job):
     mark = SEP_VENV / ".audiosr_ok"
     fixed = SEP_VENV / ".torch260"
-    if mark.exists() and fixed.exists():
+    extra = SEP_VENV / ".asr_extra"
+    if mark.exists() and fixed.exists() and extra.exists():
         return
     ensure_sep_env(job)
     job["msg"] = "AudioSR 설치 중 (처음 한 번, 몇 분)…"
@@ -720,6 +721,10 @@ def ensure_audiosr(job):
         pip_run(["scipy", "librosa<0.11", "soundfile", "tqdm", "pyyaml", "einops", "chardet", "pandas", "unidecode",
                  "phonemizer", "torchlibrosa", "transformers>=4.46,<4.50", "huggingface_hub", "progressbar", "ftfy", "timm",
                  "regex", "requests", "pillow"], "AudioSR 부품")
+    pip_run(["matplotlib", "scikit-learn", "deepdiff", "pillow"], "AudioSR 추가 부품")
+    extra.write_text("1")
+    if fixed.exists():
+        return
     # PyPI의 torch/torchvision이 CUDA 빌드를 덮어쓰면 torchaudio와 버전이 어긋난다 → 세 개를 같은 버전으로 고정
     job["msg"] = "torch 버전 맞추는 중…"
     pip_run(TORCH_PIN, "torch")
