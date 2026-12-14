@@ -512,7 +512,7 @@ def ensure_sep_env(job):
     py = str(SEP_PY)
     log = BASE / "install.log"
     for args in (["torch", "torchaudio", "--index-url", "https://download.pytorch.org/whl/cu124"],
-                 ["numpy<2", "soundfile", "julius", "openunmix", "dora-search", "einops", "pyyaml", "tqdm", "huggingface_hub"],
+                 ["soundfile", "julius", "openunmix", "dora-search", "einops", "pyyaml", "tqdm", "huggingface_hub"],
                  ["demucs==4.0.1", "--no-deps"]):   # lameenc(컴파일 필요)를 피하려고 의존성은 위에서 따로 설치
         r = subprocess.run([py, "-m", "pip", "install", "--disable-pip-version-check"] + args, capture_output=True, text=True)
         with open(log, "a", encoding="utf-8") as f:
@@ -678,7 +678,7 @@ def ensure_apollo(job):
     ensure_sep_env(job)
     job["msg"] = "Apollo 설치 중 (처음 한 번)…"
     py = str(SEP_PY)
-    r = subprocess.run([py, "-m", "pip", "install", "-q", "huggingface_hub", "soundfile", "numpy<2"], capture_output=True, text=True)
+    r = subprocess.run([py, "-m", "pip", "install", "-q", "huggingface_hub", "soundfile"], capture_output=True, text=True)
     if r.returncode:
         raise RuntimeError("Apollo 설치 실패: " + (r.stderr or r.stdout)[-300:])
     if not APOLLO_DIR.exists():
@@ -704,7 +704,7 @@ def ensure_audiosr(job):
     job["msg"] = "AudioSR 설치 중 (처음 한 번, 몇 분)…"
     py = str(SEP_PY)
     steps = [["audiosr", "--no-deps"],
-             ["numpy<2", "scipy", "librosa<0.11", "soundfile", "tqdm", "pyyaml", "einops", "chardet", "pandas", "unidecode",
+             ["scipy", "librosa<0.11", "soundfile", "tqdm", "pyyaml", "einops", "chardet", "pandas", "unidecode",
               "phonemizer", "torchlibrosa", "transformers>=4.46,<4.50", "huggingface_hub", "progressbar", "ftfy", "timm",
               "regex", "requests", "pillow", "torchvision"]]
     for a in steps:
