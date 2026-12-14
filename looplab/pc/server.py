@@ -1,4 +1,4 @@
-import os, re, json, time, queue, random, secrets, threading, subprocess, webbrowser, io, base64
+import sys, os, re, json, time, queue, random, secrets, threading, subprocess, webbrowser, io, base64
 import urllib.request, urllib.error
 from pathlib import Path
 from typing import Optional
@@ -468,6 +468,142 @@ async def api_upload(request: Request, label: str = "", part: str = "", bpm: Opt
             "created": time.time(), "negative": "", "guidance": 0, "imported": True}
     write_json(OUT / f"{name}.json", meta)
     return meta
+
+
+# ---------------------------------------------------------------- 곡 분리 (Demucs, 별도 venv)
+SEP_VENV = BASE / "demucs_venv"
+SEP_PY = SEP_VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+SEP_HELPER = BASE / "_sep_run.py"
+SEP_SCRIPT = r"""
+import sys, numpy as np, soundfile as sf, torch
+from demucs.pretrained import get_model
+from demucs.apply import apply_model
+src, outdir, model = sys.argv[1:4]
+m = get_model(model); m.eval()
+dev = "cuda" if torch.cuda.is_available() else "cpu"
+m.to(dev)
+x, sr = sf.read(src, dtype="float32", always_2d=True)
+if x.shape[1] == 1: x = np.repeat(x, 2, 1)
+x = x[:, :2]
+wav = torch.from_numpy(np.ascontiguousarray(x.T))
+if sr != m.samplerate:
+    import torchaudio
+    wav = torchaudio.functional.resample(wav, sr, m.samplerate)
+ref = wav.mean(0); mu, sd = ref.mean(), ref.std() + 1e-8
+wav = (wav - mu) / sd
+out = apply_model(m, wav[None], device=dev, split=True, overlap=0.25, progress=False)[0]
+out = out * sd + mu
+for n, s in zip(m.sources, out):
+    sf.write(f"{outdir}/{n}.wav", s.cpu().numpy().T, m.samplerate, subtype="PCM_16")
+print("OK")
+"""
+sepjobs = {}
+sep_lock = threading.Lock()
+SEP_PARTS = {"beat": "Beat", "drums": "Drums", "bass": "Bass", "melody": "Melody", "vocals": "Vocals"}
+SEP_KO = {"beat": "비트", "drums": "드럼", "bass": "베이스", "melody": "멜로디", "vocals": "보컬"}
+
+
+def ensure_sep_env(job):
+    if SEP_PY.exists() and (SEP_VENV / ".ok").exists():
+        return
+    job["msg"] = "분리 도구 설치 중 (처음 한 번, 5~10분)…"
+    if not SEP_PY.exists():
+        subprocess.run([sys.executable, "-m", "venv", str(SEP_VENV)], check=True)
+    py = str(SEP_PY)
+    for args in (["torch", "torchaudio", "--index-url", "https://download.pytorch.org/whl/cu124"],
+                 ["demucs", "soundfile", "numpy<2"]):
+        r = subprocess.run([py, "-m", "pip", "install", "-q"] + args, capture_output=True, text=True)
+        if r.returncode:
+            raise RuntimeError("설치 실패: " + (r.stderr or r.stdout)[-300:])
+    (SEP_VENV / ".ok").write_text("1")
+
+
+def mock_separate(src, d):
+    import numpy as np
+    import soundfile as sf
+    x, sr = sf.read(src, dtype="float32", always_2d=True)
+    f = np.fft.rfft(x, axis=0)
+    cut = int(len(f) * 300 / (sr / 2))
+    lo, hi = f.copy(), f.copy()
+    lo[cut:] = 0
+    hi[:cut] = 0
+    lo, hi = np.fft.irfft(lo, len(x), axis=0), np.fft.irfft(hi, len(x), axis=0)
+    for n, s in (("drums", hi * 0.5), ("bass", lo), ("other", hi * 0.5), ("vocals", hi * 0.1)):
+        sf.write(str(d / f"{n}.wav"), s, sr, subtype="PCM_16")
+
+
+def run_sep(jid):
+    import numpy as np
+    import soundfile as sf
+    import tempfile
+    job = sepjobs[jid]
+    with sep_lock:
+        job["status"] = "running"
+        job["started"] = time.time()
+        try:
+            src = OUT / f"{job['src']}.wav"
+            srcmeta = json.loads((OUT / f"{job['src']}.json").read_text(encoding="utf-8")) if (OUT / f"{job['src']}.json").exists() else {}
+            with tempfile.TemporaryDirectory() as td:
+                td = Path(td)
+                if MOCK:
+                    job["msg"] = "분리 중 (목 모드)…"
+                    mock_separate(src, td)
+                else:
+                    ensure_sep_env(job)
+                    SEP_HELPER.write_text(SEP_SCRIPT, encoding="utf-8")
+                    job["msg"] = "분리 중… (곡 길이에 따라 1~3분)"
+                    r = subprocess.run([str(SEP_PY), str(SEP_HELPER), str(src), str(td), "htdemucs_ft"], capture_output=True, text=True)
+                    if r.returncode or "OK" not in r.stdout:
+                        raise RuntimeError("분리 실패: " + (r.stderr or r.stdout)[-300:])
+                stems = {}
+                for n in ("drums", "bass", "other", "vocals"):
+                    a, sr = sf.read(str(td / f"{n}.wav"), dtype="float32", always_2d=True)
+                    stems[n] = a
+                mix = {"drums": stems["drums"], "bass": stems["bass"], "melody": stems["other"], "vocals": stems["vocals"]}
+                n_ = min(len(v) for v in stems.values())
+                mix["beat"] = stems["drums"][:n_] + stems["bass"][:n_]
+                base_label = (srcmeta.get("prompt") or "곡")[:60]
+                done = []
+                stamp = time.strftime("%Y%m%d_%H%M%S")
+                for key in job["parts"]:
+                    a = np.clip(mix[key], -1.0, 1.0)
+                    name = f"{stamp}_sep{secrets.token_hex(2)}_{key}"
+                    sf.write(str(OUT / f"{name}.wav"), a, sr, subtype="PCM_16")
+                    write_json(OUT / f"{name}.json", {
+                        "name": name, "prompt": f"{base_label} · {SEP_KO[key]}", "full": "", "part": SEP_PARTS[key],
+                        "bpm": srcmeta.get("bpm"), "key": srcmeta.get("key", ""), "seconds": round(len(a) / sr, 2),
+                        "steps": 0, "seed": 0, "created": time.time(), "negative": "", "guidance": 0, "imported": True})
+                    done.append(name)
+                job["files"] = done
+            job["status"] = "done"
+        except Exception as e:
+            job["status"] = "error"
+            job["error"] = str(e)
+            print("[분리 오류]", e)
+
+
+class SepReq(BaseModel):
+    parts: list = ["beat", "melody"]
+
+
+@app.post("/api/separate/{name}")
+def api_separate(name: str, b: SepReq):
+    if not NAME_RE.match(name) or not (OUT / f"{name}.wav").exists():
+        raise HTTPException(404, "없는 소리")
+    parts = [p for p in b.parts if p in SEP_PARTS] or ["beat", "melody"]
+    jid = secrets.token_hex(4)
+    sepjobs[jid] = {"status": "queued", "src": name, "parts": parts, "msg": "대기 중…", "files": []}
+    threading.Thread(target=run_sep, args=(jid,), daemon=True).start()
+    return {"id": jid}
+
+
+@app.get("/api/sep/{jid}")
+def api_sep(jid: str):
+    j = sepjobs.get(jid)
+    if not j:
+        raise HTTPException(404, "없는 작업")
+    return {"status": j["status"], "msg": j.get("msg", ""), "error": j.get("error"), "files": j.get("files", []),
+            "elapsed": (time.time() - j["started"]) if j.get("started") else 0}
 
 
 @app.delete("/api/history/{name}")
