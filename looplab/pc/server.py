@@ -606,6 +606,191 @@ def api_sep(jid: str):
             "elapsed": (time.time() - j["started"]) if j.get("started") else 0}
 
 
+# ---------------------------------------------------------------- 음질 개선 (Apollo / AudioSR, 분리 도구와 같은 venv)
+APOLLO_DIR = BASE / "_apollo"
+APOLLO_ZIP = "https://codeload.github.com/JusperLee/Apollo/zip/refs/heads/main"
+ENH_APOLLO = BASE / "_enh_apollo.py"
+ENH_ASR = BASE / "_enh_audiosr.py"
+APOLLO_SCRIPT = r"""
+import sys, numpy as np, soundfile as sf, torch, tempfile, os
+repo, src, dst = sys.argv[1:4]
+sys.path.insert(0, repo)
+import inference as I
+x, sr = sf.read(src, dtype="float32", always_2d=True)
+if x.shape[1] == 1: x = np.repeat(x, 2, 1)
+x = x[:, :2]
+tmp = None
+if sr != 44100:
+    import torchaudio
+    y = torchaudio.functional.resample(torch.from_numpy(np.ascontiguousarray(x.T)), sr, 44100).numpy().T
+    tmp = tempfile.mktemp(suffix=".wav"); sf.write(tmp, y, 44100, subtype="FLOAT"); src = tmp
+I.run_inference(src, dst, I.OFFICIAL_CHECKPOINT, "auto", chunk_seconds=10, overlap_seconds=1.0, chunk_batch_size=1, chunk_pad_seconds=1.0)
+if tmp: os.unlink(tmp)
+print("OK")
+"""
+ASR_SCRIPT = r"""
+import sys, os, tempfile, numpy as np, soundfile as sf, torch
+_tl = torch.load
+def _load(*a, **k):
+    k.setdefault("weights_only", False)
+    return _tl(*a, **k)
+torch.load = _load
+from audiosr import build_model, super_resolution
+src, dst = sys.argv[1:3]
+x, sr = sf.read(src, dtype="float32", always_2d=True)
+mono = x.mean(1)
+model = build_model(model_name="basic", device="auto")
+OUT = 48000
+CH = int(10.24 * sr); OV = int(0.25 * sr)
+starts = [0]
+while starts[-1] + CH < len(mono):
+    starts.append(starts[-1] + CH - OV)
+total = int(round(len(mono) / sr * OUT))
+acc = np.zeros(total + OUT); wsum = np.zeros(total + OUT)
+ovo = int(0.25 * OUT)
+for i, s in enumerate(starts):
+    seg = mono[s:s + CH]
+    tmp = tempfile.mktemp(suffix=".wav"); sf.write(tmp, seg, sr, subtype="FLOAT")
+    w = super_resolution(model, tmp, seed=42, ddim_steps=50, guidance_scale=3.5, latent_t_per_second=12.8)
+    os.unlink(tmp)
+    w = np.asarray(w).reshape(-1)[: int(round(len(seg) / sr * OUT))]
+    wt = np.ones(len(w))
+    if i > 0: wt[:ovo] = np.linspace(0, 1, min(ovo, len(w)))[: len(wt[:ovo])]
+    if i < len(starts) - 1: wt[-ovo:] = np.linspace(1, 0, min(ovo, len(w)))[: len(wt[-ovo:])]
+    o = int(round(s / sr * OUT))
+    acc[o:o + len(w)] += w * wt; wsum[o:o + len(w)] += wt
+    print("chunk", i + 1, "/", len(starts), flush=True)
+out = acc[:total] / np.maximum(wsum[:total], 1e-6)
+sf.write(dst, np.stack([out, out], 1).astype("float32"), OUT, subtype="FLOAT")
+print("OK")
+"""
+
+
+def ensure_apollo(job):
+    mark = SEP_VENV / ".apollo_ok"
+    if mark.exists() and APOLLO_DIR.exists():
+        return
+    ensure_sep_env(job)
+    job["msg"] = "Apollo 설치 중 (처음 한 번)…"
+    py = str(SEP_PY)
+    r = subprocess.run([py, "-m", "pip", "install", "-q", "huggingface_hub", "soundfile", "numpy<2"], capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError("Apollo 설치 실패: " + (r.stderr or r.stdout)[-300:])
+    if not APOLLO_DIR.exists():
+        import zipfile
+        zp = BASE / "_apollo.zip"
+        req = urllib.request.Request(APOLLO_ZIP, headers={"User-Agent": "looplab"})
+        with urllib.request.urlopen(req, timeout=120) as r_, open(zp, "wb") as f:
+            f.write(r_.read())
+        with zipfile.ZipFile(zp) as z:
+            z.extractall(BASE / "_apollo_tmp")
+        sub = next((BASE / "_apollo_tmp").iterdir())
+        sub.rename(APOLLO_DIR)
+        (BASE / "_apollo_tmp").rmdir()
+        zp.unlink(missing_ok=True)
+    mark.write_text("1")
+
+
+def ensure_audiosr(job):
+    mark = SEP_VENV / ".audiosr_ok"
+    if mark.exists():
+        return
+    ensure_sep_env(job)
+    job["msg"] = "AudioSR 설치 중 (처음 한 번, 몇 분)…"
+    py = str(SEP_PY)
+    steps = [["audiosr", "--no-deps"],
+             ["numpy<2", "scipy", "librosa<0.11", "soundfile", "tqdm", "pyyaml", "einops", "chardet", "pandas", "unidecode",
+              "phonemizer", "torchlibrosa", "transformers>=4.46,<4.50", "huggingface_hub", "progressbar", "ftfy", "timm",
+              "regex", "requests", "pillow", "torchvision"]]
+    for a in steps:
+        r = subprocess.run([py, "-m", "pip", "install", "-q"] + a, capture_output=True, text=True)
+        if r.returncode:
+            raise RuntimeError("AudioSR 설치 실패: " + (r.stderr or r.stdout)[-300:])
+    mark.write_text("1")
+
+
+ENH_LABEL = {"apollo": "Apollo", "audiosr": "AudioSR"}
+enhjobs = {}
+
+
+def run_enh(jid):
+    import numpy as np
+    import soundfile as sf
+    import tempfile
+    job = enhjobs[jid]
+    with sep_lock:
+        job["status"] = "running"
+        job["started"] = time.time()
+        try:
+            src = OUT / f"{job['src']}.wav"
+            mf = OUT / f"{job['src']}.json"
+            srcmeta = json.loads(mf.read_text(encoding="utf-8")) if mf.exists() else {}
+            x, sr0 = sf.read(str(src), dtype="float32", always_2d=True)
+            pk_in = float(np.abs(x).max()) or 1.0
+            done = []
+            for mdl in job["models"]:
+                with tempfile.TemporaryDirectory() as td:
+                    dst = Path(td) / "out.wav"
+                    if MOCK:
+                        job["msg"] = f"{ENH_LABEL[mdl]} 처리 중 (목 모드)…"
+                        sf.write(str(dst), x * 0.9, sr0, subtype="FLOAT")
+                    elif mdl == "apollo":
+                        ensure_apollo(job)
+                        ENH_APOLLO.write_text(APOLLO_SCRIPT, encoding="utf-8")
+                        job["msg"] = "Apollo 처리 중…"
+                        r = subprocess.run([str(SEP_PY), str(ENH_APOLLO), str(APOLLO_DIR), str(src), str(dst)], capture_output=True, text=True)
+                        if r.returncode or "OK" not in r.stdout:
+                            raise RuntimeError("Apollo 실패: " + (r.stderr or r.stdout)[-400:])
+                    else:
+                        ensure_audiosr(job)
+                        ENH_ASR.write_text(ASR_SCRIPT, encoding="utf-8")
+                        job["msg"] = "AudioSR 처리 중… (느려요, 10초당 약 20~40초)"
+                        r = subprocess.run([str(SEP_PY), str(ENH_ASR), str(src), str(dst)], capture_output=True, text=True)
+                        if r.returncode or "OK" not in r.stdout:
+                            raise RuntimeError("AudioSR 실패: " + (r.stderr or r.stdout)[-400:])
+                    a, sr = sf.read(str(dst), dtype="float32", always_2d=True)
+                pk = float(np.abs(a).max()) or 1.0
+                a = np.clip(a * (min(pk_in, 0.95) / pk), -1.0, 1.0)
+                name = f"{time.strftime('%Y%m%d_%H%M%S')}_enh{secrets.token_hex(2)}_{mdl}"
+                sf.write(str(OUT / f"{name}.wav"), a, sr, subtype="PCM_16")
+                label = (srcmeta.get("prompt") or "소리")[:60]
+                write_json(OUT / f"{name}.json", {
+                    "name": name, "prompt": f"{label} · ✨{ENH_LABEL[mdl]}", "full": "", "part": ENH_LABEL[mdl],
+                    "bpm": srcmeta.get("bpm"), "key": srcmeta.get("key", ""), "seconds": round(len(a) / sr, 2),
+                    "steps": 0, "seed": 0, "created": time.time(), "negative": "", "guidance": 0, "imported": True})
+                done.append(name)
+            job["files"] = done
+            job["status"] = "done"
+        except Exception as e:
+            job["status"] = "error"
+            job["error"] = str(e)
+            print("[음질개선 오류]", e)
+
+
+class EnhReq(BaseModel):
+    models: list = ["apollo"]
+
+
+@app.post("/api/enhance/{name}")
+def api_enhance(name: str, b: EnhReq):
+    if not NAME_RE.match(name) or not (OUT / f"{name}.wav").exists():
+        raise HTTPException(404, "없는 소리")
+    models = [m for m in b.models if m in ENH_LABEL] or ["apollo"]
+    jid = secrets.token_hex(4)
+    enhjobs[jid] = {"status": "queued", "src": name, "models": models, "msg": "대기 중…", "files": []}
+    threading.Thread(target=run_enh, args=(jid,), daemon=True).start()
+    return {"id": jid}
+
+
+@app.get("/api/enh/{jid}")
+def api_enh(jid: str):
+    j = enhjobs.get(jid)
+    if not j:
+        raise HTTPException(404, "없는 작업")
+    return {"status": j["status"], "msg": j.get("msg", ""), "error": j.get("error"), "files": j.get("files", []),
+            "elapsed": (time.time() - j["started"]) if j.get("started") else 0}
+
+
 @app.delete("/api/history/{name}")
 def api_delete(name: str):
     if not NAME_RE.match(name):

@@ -176,6 +176,15 @@ body.pc .pconly{display:block;color:var(--mut);font-size:12px;margin-top:10px;te
     </div>
     <input type="file" id="sepfile" accept="audio/*" style="display:none">
     <button class="btn" id="sepbtn" style="width:100%;padding:11px">📂 오디오 파일 선택해서 분리</button>
+    <h3 class="hd" style="margin-top:16px"><span>✨ 음질 개선 (AI 특유의 거친 소리 다듬기)</span></h3>
+    <p style="color:var(--mut);font-size:13px;margin:0 0 8px">결과 목록의 <b>✨ 음질개선</b> 버튼을 누르거나 파일을 올리세요. <b>둘 다</b>를 고르면 나란히 들어보고 비교할 수 있어요.</p>
+    <div id="enhopts" style="display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;margin-bottom:10px">
+      <label><input type="radio" name="enhm" value="apollo" checked style="width:auto"> Apollo (음악 복원)</label>
+      <label><input type="radio" name="enhm" value="audiosr" style="width:auto"> AudioSR (고음 살리기, 느림)</label>
+      <label><input type="radio" name="enhm" value="both" style="width:auto"> 둘 다 (비교)</label>
+    </div>
+    <input type="file" id="enhfile" accept="audio/*" style="display:none">
+    <button class="btn" id="enhbtn" style="width:100%;padding:11px">📂 파일 선택해서 음질 개선</button>
     <div class="job" id="sepjob" style="display:none;margin-top:10px"><div class="spin"></div><div id="sepx"></div></div>
   </div>
   </div>
@@ -204,7 +213,7 @@ body.pc .pconly{display:block;color:var(--mut);font-size:12px;margin-top:10px;te
 </div></div>
 
 <script>
-const VERSION='V007';
+const VERSION='V008';
 let KEY=localStorage.getItem('ll_key')||'';
 const qs=new URLSearchParams(location.search);
 let API='';
@@ -340,25 +349,34 @@ function wavBlob(buf){
   return new Blob([out],{type:'audio/wav'});
 }
 function sepParts(){return [...document.querySelectorAll('#sepopts input:checked')].map(i=>i.value);}
-async function startSep(name){
-  const parts=sepParts();if(!parts.length){alert('뽑을 파트를 하나 이상 고르세요');return;}
-  const box=$('#sepjob');box.style.display='flex';$('#sepx').textContent='시작 중…';$('#sepbtn').disabled=true;
+function btnsOff(v){$('#sepbtn').disabled=v;$('#enhbtn').disabled=v;}
+async function runJob(startPath,body,pollPath){
+  const box=$('#sepjob');box.style.display='flex';$('#sepx').textContent='시작 중…';btnsOff(true);
   try{
-    const r=await api('/api/separate/'+name,{method:'POST',body:JSON.stringify({parts})});
+    const r=await api(startPath,{method:'POST',body:JSON.stringify(body)});
     const tick=async()=>{
-      let j;try{j=await api('/api/sep/'+r.id);}catch(e){$('#sepx').textContent='연결 끊김';$('#sepbtn').disabled=false;return;}
-      if(j.status==='done'){$('#sepx').textContent='완료! 결과 목록에 '+j.files.length+'개 추가됐어요';$('#sepbtn').disabled=false;loadHistory();setTimeout(()=>{box.style.display='none';},6000);return;}
-      if(j.status==='error'){$('#sepx').textContent='실패: '+j.error;$('#sepbtn').disabled=false;return;}
-      $('#sepx').textContent=(j.msg||'분리 중…')+(j.elapsed?' · '+Math.floor(j.elapsed)+'초':'');
+      let j;try{j=await api(pollPath+r.id);}catch(e){$('#sepx').textContent='연결 끊김';btnsOff(false);return;}
+      if(j.status==='done'){$('#sepx').textContent='완료! 결과 목록에 '+j.files.length+'개 추가됐어요';btnsOff(false);loadHistory();setTimeout(()=>{box.style.display='none';},6000);return;}
+      if(j.status==='error'){$('#sepx').textContent='실패: '+j.error;btnsOff(false);return;}
+      $('#sepx').textContent=(j.msg||'처리 중…')+(j.elapsed?' · '+Math.floor(j.elapsed)+'초':'');
       setTimeout(tick,2000);
     };tick();
-  }catch(e){$('#sepx').textContent='실패: '+e.message;$('#sepbtn').disabled=false;}
+  }catch(e){$('#sepx').textContent='실패: '+e.message;btnsOff(false);}
 }
+function enhModels(){const v=document.querySelector('#enhopts input:checked').value;return v==='both'?['apollo','audiosr']:[v];}
+function startSep(name){
+  const parts=sepParts();if(!parts.length){alert('뽑을 파트를 하나 이상 고르세요');return;}
+  return runJob('/api/separate/'+name,{parts},'/api/sep/');
+}
+function startEnh(name){return runJob('/api/enhance/'+name,{models:enhModels()},'/api/enh/');}
 $('#sepbtn').onclick=()=>$('#sepfile').click();
-$('#sepfile').onchange=async e=>{
+$('#enhbtn').onclick=()=>$('#enhfile').click();
+$('#sepfile').onchange=e=>pickFile(e,startSep);
+$('#enhfile').onchange=e=>pickFile(e,startEnh);
+async function pickFile(e,after){
   const f=e.target.files[0];e.target.value='';if(!f)return;
-  if(!sepParts().length){alert('뽑을 파트를 하나 이상 고르세요');return;}
-  const box=$('#sepjob');box.style.display='flex';$('#sepx').textContent='파일 읽는 중…';$('#sepbtn').disabled=true;
+  if(after===startSep&&!sepParts().length){alert('뽑을 파트를 하나 이상 고르세요');return;}
+  const box=$('#sepjob');box.style.display='flex';$('#sepx').textContent='파일 읽는 중…';btnsOff(true);
   try{
     const AC=window.AudioContext||window.webkitAudioContext,ctx=new AC();
     const buf=await ctx.decodeAudioData(await f.arrayBuffer());ctx.close();
@@ -367,9 +385,9 @@ $('#sepfile').onchange=async e=>{
     const q=new URLSearchParams({label:f.name.replace(/\.[^.]+$/,''),part:'Import'});
     const r=await fetch(API+'/api/upload?'+q,{method:'POST',headers:{'X-Key':KEY,'Content-Type':'audio/wav'},body:wavBlob(buf)});
     if(!r.ok)throw new Error('업로드 실패 '+r.status);
-    const m=await r.json();await loadHistory();startSep(m.name);
-  }catch(err){$('#sepx').textContent='실패: '+err.message;$('#sepbtn').disabled=false;}
-};
+    const m=await r.json();await loadHistory();btnsOff(false);after(m.name);
+  }catch(err){$('#sepx').textContent='실패: '+err.message;btnsOff(false);}
+}
 
 /* ---------- 히스토리 ---------- */
 let items=[],mixes=[];
@@ -384,6 +402,7 @@ function itemHTML(m){
       <button class="btn pri" data-a="studio">→ 스튜디오</button>
       <button class="btn" data-a="loop">루프 끔</button>
       <button class="btn" data-a="sep">✂ 분리</button>
+      <button class="btn" data-a="enh">✨ 음질개선</button>
       <button class="btn" data-a="save">저장</button>
       <button class="btn" data-a="reuse">프롬프트 재사용</button>
       <button class="btn del" data-a="del">삭제</button>
@@ -432,6 +451,7 @@ $('#right').addEventListener('click',async e=>{
   if(a==='loop'){const au=el.querySelector('audio');au.loop=!au.loop;b.textContent=au.loop?'루프 켬':'루프 끔';}
   if(a==='reuse'){$('#prompt').value=m.prompt;if(m.negative!==undefined)$('#neg').value=m.negative;if(m.guidance){$('#guid').value=m.guidance;$('#gv').textContent=m.guidance;}setKind(m.kind==='sample'?'sample':'loop');if(m.bpm)$('#bpm').value=m.bpm;$('#key').value=m.key||'';if(m.kind==='sample')$('#ssec').value=m.seconds;part=m.part||'';sum();window.scrollTo({top:0,behavior:'smooth'});}
   if(a==='sep')startSep(n);
+  if(a==='enh')startEnh(n);
   if(a==='mix')addTrack(m);
   if(a==='studio')openStudio({meta:m});
   if(a==='save'){const bl=await (await fetch(url(n))).blob();const u=URL.createObjectURL(bl);const l=document.createElement('a');l.href=u;l.download=n+'.wav';document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);}
